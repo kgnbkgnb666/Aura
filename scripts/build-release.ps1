@@ -56,13 +56,20 @@ try {
         $asset = "Aura_${version}_x64-setup.exe"
         $installer = Join-Path $bundle $asset
         $signArguments = @("tauri", "signer", "sign")
-        if (Test-Path -LiteralPath $env:TAURI_SIGNING_PRIVATE_KEY -PathType Leaf) {
-            $signArguments += @("--private-key-path", $env:TAURI_SIGNING_PRIVATE_KEY)
-        }
+        $signingKey = $env:TAURI_SIGNING_PRIVATE_KEY
         if (!$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
             $signArguments += "--password="
         }
-        & npx.cmd @signArguments $installer
+        try {
+            if (Test-Path -LiteralPath $signingKey -PathType Leaf) {
+                # The signer treats the inherited variable as --private-key.
+                Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY
+                $signArguments += @("--private-key-path", $signingKey)
+            }
+            & npx.cmd @signArguments $installer
+        } finally {
+            $env:TAURI_SIGNING_PRIVATE_KEY = $signingKey
+        }
         if ($LASTEXITCODE -ne 0) {
             throw "Updater signature failed with exit code $LASTEXITCODE"
         }
