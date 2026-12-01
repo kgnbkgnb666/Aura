@@ -1,11 +1,12 @@
 """Preferences shared by dictation, translation and selection editing."""
 
+import hashlib
 import json
 
 import yaml
 
 
-LANGUAGES = {"en": "英语", "zh": "中文", "ja": "日语", "ko": "韩语", "fr": "法语", "de": "德语", "es": "西班牙语"}
+LANGUAGES = {"en": "英语", "zh": "中文", "ja": "日语", "ko": "韩语", "fr": "法语", "de": "德语", "es": "西班牙语", "it": "意大利语", "pt": "葡萄牙语", "ru": "俄语", "ar": "阿拉伯语", "hi": "印地语", "th": "泰语", "vi": "越南语", "id": "印度尼西亚语", "nl": "荷兰语", "tr": "土耳其语"}
 # ``edit`` remains readable for older config files, but is no longer an
 # exposed action. Right Alt automatically selects rewrite when text is selected.
 DEFAULT_KEYS = {"dictate": "RightAlt", "edit": "RightAlt+Space", "translate": "RightAlt+RightShift"}
@@ -40,7 +41,7 @@ _PREVIOUS_HUMANIZER = """目标
 
 
 def default_skills():
-    skills = _legacy_skills()
+    skills = _legacy_skills()[:1]
     skills[0]["instructions"] = """目标
 把选中文字改成作者在这个场合确实会写的样子。先根据原文和口述要求判断读者、用途、正式程度和原有语气。工作消息突出动作和时间，邮件保留必要礼貌，说明文保留逻辑与术语。场景不明确时沿用原文语域。
 
@@ -59,25 +60,17 @@ def default_skills():
 
 输出
 只输出可直接替换选区的正文。"""
-    skills[1]["instructions"] = """目标
-把原文和口述要求整理成能直接交给 Agent 的任务说明。根据任务大小决定篇幅，一句话能交代清楚的任务可用一段写完。
-
-组织任务
-1. 用动词写清目标和最终交付物。保留文件路径、产品术语、版本、环境和已有决定。
-2. 把硬性约束和可由执行者决定的细节区分开。原文提供范围时明确边界，避免替用户选技术方案。把已观察到的问题和新需求分开写。「重试应保留编辑」是需求，原文明确报告内容丢失时才写入现状。
-3. 按依赖关系排列必要步骤。只有步骤能减少歧义时才添加，避免通用流程套话。
-4. 把完成条件写成可观察的行为、输出或检查。若缺失的信息会影响执行，列为待确认项，绝不虚构路径、指标或权限。
-5. 自检是否覆盖了用户的修改要求，交付物是否能够逐项验收。
-
-示例
-「导出失败用户看不到」→「修复导出失败反馈。失败时显示原因和重试入口，保留当前编辑内容。验收：模拟导出失败后，用户能看到提示并重试，成功导出路径正常工作。」
-
-输出
-只交付可粘贴给 Agent 的任务正文。复杂任务可用目标、上下文、约束和验收条件分段。"""
     return skills
 
 
 def upgrade_default_skills(skills):
+    retired = _legacy_skills()[1]
+    skills = [item for item in skills if not (
+        isinstance(item, dict) and item.get("name") == retired["name"]
+        and item.get("intent") == retired["intent"]
+        and (item.get("instructions") == retired["instructions"] or
+             hashlib.sha256(str(item.get("instructions", "")).encode()).hexdigest() == "dbd1266969498bf57a31d776b44b46f1c3a9e0ef2e45879cca57f447d92139be")
+    )]
     for old, new in zip(_legacy_skills(), default_skills()):
         for skill in skills:
             if not isinstance(skill, dict) or skill.get("name") != old["name"]:

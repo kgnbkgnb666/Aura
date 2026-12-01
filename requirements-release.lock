@@ -13,7 +13,9 @@ charset-normalizer==3.4.9
 idna==3.18
     # via requests
 numpy==2.4.6
-    # via -r requirements.txt
+    # via
+    #   -r requirements.txt
+    #   soxr
 packaging==26.2
     # via
     #   pyinstaller
@@ -31,6 +33,8 @@ pywin32-ctypes==0.2.3
 pyyaml==6.0.3
     # via -r requirements.txt
 requests==2.34.2
+    # via -r requirements.txt
+soxr==1.2.0
     # via -r requirements.txt
 urllib3==2.7.0
     # via requests

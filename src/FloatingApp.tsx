@@ -4,15 +4,16 @@ import { listen } from "@tauri-apps/api/event";
 import { Check, Copy, Undo2, LoaderCircle, Mic, X } from "lucide-react";
 import { api, AppState, ensureSidecar, insertText, copyText } from "./api";
 
-import { targets } from "./VoicePreferences";
+import { localText } from "./interfaceText";
+import { languageNames } from "./VoicePreferences";
 import { pollProcessingJob } from "./workflows/sidecar";
 
-function Waveform({ volume, active }: { volume: number; active: boolean }) {
+function Waveform({ volume, active, locale }: { volume: number; active: boolean; locale: string }) {
   const level = Math.max(0.08, Math.min(1, volume / 1500));
   return (
     <div
       className={`float-wave ${active ? "active" : ""}`}
-      aria-label={active ? "正在录音" : "音量"}
+      aria-label={localText(active ? "正在录音" : "音量", locale)}
     >
       {Array.from({ length: 10 }, (_, index) => {
         const shape = 0.35 + Math.abs(Math.sin(index * 1.7)) * 0.65;
@@ -65,6 +66,8 @@ export function InlinePreview() {
 
 export function RecordingBar() {
   const [state, setState] = useState<AppState | null>(null);
+  const locale = state?.settings.ui_language || document.documentElement.lang;
+  const l = (value: string) => localText(value, locale);
   const settingsRef = useRef<AppState["settings"] | null>(null);
   const [phase, setPhase] = useState<
     "idle" | "starting" | "recording" | "processing" | "recover" | "done" | "error"
@@ -143,7 +146,7 @@ export function RecordingBar() {
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== "recording" || !recordId) return;
+    if (phase !== "recording" || !recordId || state?.settings.stt_provider === "custom-asr") return;
     const controller = new AbortController();
     const current = session.current;
     let timer = 0;
@@ -393,7 +396,7 @@ export function RecordingBar() {
   let action = toggle;
   let actionLabel = active
     ? "完成听写"
-    : `开始听写（${state?.settings.voice_shortcuts?.dictate ?? "RightAlt"}）`;
+    : `${l("开始听写")}（${state?.settings.voice_shortcuts?.dictate ?? "RightAlt"}）`;
   if (phase === "recover") {
     action = copyPending;
     actionLabel = "复制结果";
@@ -405,14 +408,14 @@ export function RecordingBar() {
     <div className="voice-shell">
       {mode === "translate" && (
         <div className="translation-strip">
-          <span>文 A</span>翻译为{" "}
+          <span>文 A</span>{l("翻译为")}{" "}
           <select
-            aria-label="本次目标语言"
+            aria-label={l("本次目标语言")}
             disabled={phase !== "recording"}
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
           >
-            {Object.entries(targets).map(([id, name]) => (
+            {languageNames(locale).map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
@@ -423,28 +426,28 @@ export function RecordingBar() {
       <main className={`recording-float ${phase}`}>
         <button
           className="float-action cancel"
-          title="取消并隐藏"
-          aria-label="取消并隐藏"
+          title={l("取消并隐藏")}
+          aria-label={l("取消并隐藏")}
           onClick={() => void cancel()}
         >
           <X size={15} />
         </button>
         <button
           className="float-wave-button"
-          title={message}
-          aria-label={message}
+          title={l(message)}
+          aria-label={l(message)}
           disabled={phase === "processing"}
           onClick={() => void action()}
         >
           {phase === "processing" ? (
-            <span className="float-status"><LoaderCircle size={13} className="float-spinner" />处理中</span>
+            <span className="float-status"><LoaderCircle size={13} className="float-spinner" />{l("处理中")}</span>
           ) : phase === "starting" ? (
-            <span className="float-status"><LoaderCircle size={13} className="float-spinner" />启动中</span>
+            <span className="float-status"><LoaderCircle size={13} className="float-spinner" />{l("启动中")}</span>
           ) : phase === "recover" ? (
-            <small>点此复制</small>
+            <small>{l("点此复制")}</small>
           ) : phase === "error" ? (
             <small>
-              {/volume is too low|recordingTooQuiet|No audio/i.test(message)
+              {l(/volume is too low|recordingTooQuiet|No audio/i.test(message)
                 ? "未听清"
                 : /too short/i.test(message)
                   ? "录音太短"
@@ -452,21 +455,21 @@ export function RecordingBar() {
                     ? "先选文字"
                     : selection.current
                       ? "改写失败"
-                      : "转写失败"}
+                      : "转写失败")}
             </small>
           ) : phase === "done" ? (
-            <small>{message}</small>
+            <small>{l(message)}</small>
           ) : active && preview && !inline ? (
             <DraftText text={preview} />
           ) : (
-            <Waveform volume={state?.runtime.volume || 0} active={active} />
+            <Waveform locale={locale} volume={state?.runtime.volume || 0} active={active} />
           )}
         </button>
         <button
           className="float-action confirm"
           disabled={phase === "processing"}
-          title={actionLabel}
-          aria-label={actionLabel}
+          title={l(actionLabel)}
+          aria-label={l(actionLabel)}
           onClick={() => void action()}
         >
           {canUndo ? (

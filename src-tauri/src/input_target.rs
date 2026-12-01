@@ -214,26 +214,20 @@ fn capture(read_selection: bool) -> (Option<Target>, Option<Point>) {
 
 pub fn remember(editing: bool) -> (Option<Point>, Option<String>) {
     LAST_EDIT.lock().unwrap().take();
-    let (target, point) = capture(editing);
+    let (target, point) = capture(true);
     let selected = target
         .as_ref()
         .and_then(|t| t.selected.as_ref().map(|s| s.text.clone()));
     *TARGET.lock().unwrap() = target;
-    (point, selected)
+    (point, if editing { selected } else { None })
 }
 
 pub fn insert_text(text: String) -> Result<bool, String> {
     let Some(target) = TARGET.lock().unwrap().take() else {
         return Ok(false);
     };
-    let current = capture(target.selected.is_some()).0;
-    let same_target = current.as_ref() == Some(&target)
-        || current.as_ref().is_some_and(|candidate| {
-            candidate.window == target.window
-                && candidate.focus == target.focus
-                && candidate.selected.as_ref().map(|s| &s.text)
-                    == target.selected.as_ref().map(|s| &s.text)
-        });
+    let current = capture(true).0;
+    let same_target = current.as_ref() == Some(&target);
     if !same_target {
         return Ok(false);
     }
@@ -357,6 +351,9 @@ fn write_text(target: &Target, text: &str) -> Result<bool, String> {
             })
         })
         .collect();
+    if target.element.is_none() || capture(true).0.as_ref() != Some(target) {
+        return Ok(false);
+    }
     Ok(!inputs.is_empty()
         && unsafe {
             SendInput(
@@ -368,7 +365,7 @@ fn write_text(target: &Target, text: &str) -> Result<bool, String> {
 }
 pub fn preview_anchor() -> Option<Point> {
     let expected = TARGET.lock().ok()?.clone()?;
-    if capture(expected.selected.is_some()).0.as_ref() != Some(&expected) {
+    if capture(true).0.as_ref() != Some(&expected) {
         return None;
     }
     unsafe {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import tempfile
+import sys
+from collections import Counter
 from uuid import uuid4
 import threading
 import time
@@ -40,6 +42,9 @@ class AudioRecorder:
         self._audio = None
         self._stream = None
         self._thread: threading.Thread | None = None
+        self._capture_channels = self.channels
+        self._capture_chunk = self.chunk
+        self._resampler = None
 
     @staticmethod
     def _pyaudio():
@@ -54,28 +59,83 @@ class AudioRecorder:
         pyaudio = cls._pyaudio()
         audio = pyaudio.PyAudio()
         try:
-            default_index = None
-            try:
-                default_index = int(audio.get_default_input_device_info()["index"])
-            except Exception:
-                default_index = None
-            devices: list[DeviceInfo] = []
-            for index in range(audio.get_device_count()):
-                info = audio.get_device_info_by_index(index)
-                if int(info.get("maxInputChannels", 0)) <= 0:
-                    continue
-                devices.append(
-                    DeviceInfo(
-                        index=index,
-                        name=str(info.get("name", f"Device {index}")),
-                        max_input_channels=int(info.get("maxInputChannels", 0)),
-                        default_sample_rate=int(info.get("defaultSampleRate", cls.rate)),
-                        is_default_input=index == default_index,
-                    )
-                )
-            return devices
+            return cls._input_devices(audio, pyaudio)
         finally:
             audio.terminate()
+
+    @classmethod
+    def _input_devices(cls, audio, pyaudio) -> list[DeviceInfo]:
+        all_devices = [
+            info for index in range(audio.get_device_count())
+            if (info := audio.get_device_info_by_index(index))["maxInputChannels"] > 0
+        ]
+        try:
+            default_index = audio.get_default_input_device_info()["index"]
+        except OSError:
+            default_index = None
+        visible = all_devices
+        if sys.platform == "win32":
+            for api_type in (pyaudio.paWASAPI, pyaudio.paMME):
+                try:
+                    host = audio.get_host_api_info_by_type(api_type)
+                except OSError:
+                    continue
+                endpoints = [info for info in all_devices if info["hostApi"] == host["index"]]
+                if endpoints:
+                    visible = endpoints
+                    default_index = host["defaultInputDevice"]
+                    break
+        names = Counter(info["name"] for info in visible)
+        visible_indexes = {info["index"] for info in visible}
+        return [
+            DeviceInfo(
+                index=info["index"],
+                name=info["name"],
+                max_input_channels=info["maxInputChannels"],
+                default_sample_rate=int(info["defaultSampleRate"]),
+                is_default_input=info["index"] == default_index,
+                legacy_indexes=[
+                    other["index"] for other in all_devices
+                    if other["index"] not in visible_indexes and other["name"] == info["name"]
+                ] if names[info["name"]] == 1 else [],
+            )
+            for info in visible
+        ]
+
+    def _open_stream(self, pyaudio):
+        devices = self._input_devices(self._audio, pyaudio)
+        selected = next((
+            device for device in devices if self.input_device_index is not None
+            and (device.index == self.input_device_index or self.input_device_index in device.legacy_indexes)
+        ), None)
+        selected = selected or next((device for device in devices if device.is_default_input), None)
+        index = selected.index if selected else self.input_device_index
+        rate = self.rate
+        channels = self.channels
+        self._resampler = None
+        if selected:
+            try:
+                self._audio.is_format_supported(
+                    rate, input_device=index, input_channels=channels, input_format=pyaudio.paInt16
+                )
+            except ValueError:
+                rate = selected.default_sample_rate
+                try:
+                    self._audio.is_format_supported(
+                        rate, input_device=index, input_channels=channels, input_format=pyaudio.paInt16
+                    )
+                except ValueError:
+                    channels = selected.max_input_channels
+        if rate != self.rate:
+            import soxr
+
+            self._resampler = soxr.ResampleStream(rate, self.rate, 1, dtype="int16", quality="LQ")
+        self._capture_channels = channels
+        self._capture_chunk = max(1, round(self.chunk * rate / self.rate))
+        return self._audio.open(
+            format=pyaudio.paInt16, channels=channels, rate=rate, input=True,
+            input_device_index=index, frames_per_buffer=self._capture_chunk,
+        )
 
     def start(self) -> None:
         if self._recording:
@@ -84,14 +144,7 @@ class AudioRecorder:
         self._frames = []
         self._audio = pyaudio.PyAudio()
         try:
-            self._stream = self._audio.open(
-                format=pyaudio.paInt16,
-                channels=self.channels,
-                rate=self.rate,
-                input=True,
-                input_device_index=self.input_device_index,
-                frames_per_buffer=self.chunk,
-            )
+            self._stream = self._open_stream(pyaudio)
         except Exception:
             self._audio.terminate()
             self._audio = None
@@ -102,14 +155,25 @@ class AudioRecorder:
 
     def _read_loop(self) -> None:
         while self._recording:
-            data = self._stream.read(self.chunk, exception_on_overflow=False)
+            data = self._stream.read(self._capture_chunk, exception_on_overflow=False)
+            samples = np.frombuffer(data, dtype=np.int16)
+            if self._capture_channels != 1:
+                samples = samples.reshape(-1, self._capture_channels).mean(axis=1).astype(np.int16)
+            if self._resampler is not None:
+                samples = self._resampler.resample_chunk(samples)
+            self._consume(samples)
+
+    def _consume(self, samples: np.ndarray) -> None:
+        if not samples.size:
+            return
+        if not self.meter_only or self.audio_callback:
+            data = samples.tobytes()
             if not self.meter_only:
                 self._frames.append(data)
             if self.audio_callback:
                 self.audio_callback(data)
-            if self.volume_callback:
-                audio_data = np.frombuffer(data, dtype=np.int16)
-                self.volume_callback(float(np.abs(audio_data).mean()))
+        if self.volume_callback:
+            self.volume_callback(float(np.abs(samples.astype(np.int32)).mean()))
 
     @staticmethod
     def _boost_quiet(audio: bytes, samples, peak: int) -> bytes:
@@ -148,6 +212,8 @@ class AudioRecorder:
             self._stream = None
             self._audio = None
 
+        if self._resampler is not None:
+            self._consume(self._resampler.resample_chunk(np.empty(0, dtype=np.int16), last=True))
         if not self._frames:
             raise RuntimeError("No audio was recorded.")
 
@@ -155,7 +221,7 @@ class AudioRecorder:
         samples = np.frombuffer(raw_audio, dtype=np.int16).astype(np.int32)
         average_volume = float(np.abs(samples).mean())
         max_volume = int(np.abs(samples).max())
-        duration = len(self._frames) * self.chunk / self.rate
+        duration = len(samples) / self.rate
         if duration < min_duration_seconds:
             raise RuntimeError(f"Recording is too short: {duration:.2f}s")
         if average_volume < min_average_volume:

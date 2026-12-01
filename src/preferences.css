@@ -126,16 +126,11 @@ select {
   align-items: center;
   gap: 8px;
   margin-top: auto;
-  padding: 14px 9px 0;
+  padding: 12px 2px 0;
+  border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-}
-.pref-version-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--accent);
-  border-radius: 50%;
 }
 .preferences .pref-github,
 .preferences .pref-update {
@@ -143,7 +138,9 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
   color: var(--muted);
   background: transparent;
   border-color: transparent;
@@ -418,25 +415,6 @@ select {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
-.preview-example {
-  width: 100%;
-  padding: 6px;
-  background: var(--rail);
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.preview-example span,
-.preview-example b {
-  font-size: 10px;
-}
-.preview-example b {
-  border-radius: 10px;
-  background: #222;
-  color: white;
-  padding: 3px 6px;
-}
 .preview-choices small,
 .preview-footnote,
 .skill-item p {
@@ -486,4 +464,29 @@ select {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 6px;
+}
+
+.footer-brand { display: flex; align-items: center; gap: 8px; flex: 1; }
+.footer-brand img { width: 25px; height: 25px; }
+.footer-brand span { display: grid; gap: 2px; line-height: 1.1; }
+.footer-brand strong { font-size: 13px; color: var(--ink); }
+.footer-brand small { font-size: 10px; font-variant-numeric: tabular-nums; }
+.pref-sidebar footer { gap: 2px; }
+.preferences .pref-update { position: relative; }
+.pref-update[data-available="true"]::after { content: ""; position: absolute; right: 1px; top: 1px; width: 7px; height: 7px; border-radius: 50%; background: #df3942; }
+.services .pref-control { flex: 1 1 64%; max-width: 70%; }
+.services .pref-row > div:first-child { flex: 1 1 30%; }
+.services .pref-control :is(input,select), .provider-select { width: 100%; max-width: none; }
+.provider-select { position: relative; }
+.provider-select img { position: absolute; top: 50%; left: 9px; transform: translateY(-50%); width: 19px; height: 19px; border-radius: 50%; pointer-events: none; }
+.services .provider-select img + select { padding-left: 36px; }
+.pref-actions button { white-space: nowrap; flex: none; }
+.preview-demo, .preview-demo img { display: block; width: 100%; border-radius: 7px; }
+.preview-choices button { min-width: 0; align-content: start; }
+.preferences .pref-switch { background: #a6ada9; }
+.preferences .pref-switch[aria-checked="true"] { background: #08794f; }
+.preferences[data-dark="true"] .pref-switch[aria-checked="true"] { background: #159863; }
+@media (max-width: 720px) {
+  .services .pref-row { display: grid; gap: 6px; }
+  .services .pref-control { width: 100%; max-width: none; }
 }

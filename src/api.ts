@@ -27,6 +27,9 @@ export type Settings = {
   push_to_talk_key: string;
   input_device_index: number | null;
   stt_provider: string;
+  custom_asr_url: string;
+  custom_asr_model: string;
+  custom_asr_key: string;
   asr_api_key: string;
   asr_ws_url: string;
   asr_resource_id: string;
@@ -37,6 +40,8 @@ export type Settings = {
   llm_base_url: string;
   deepseek_api_key: string;
   custom_api_key: string;
+  custom_base_url: string;
+  custom_model: string;
   ark_api_key: string;
   deepseek_api_key_source?: "config" | "unset";
   custom_api_key_source?: "config" | "unset";
@@ -77,6 +82,7 @@ export type DeviceInfo = {
   max_input_channels: number;
   default_sample_rate: number;
   is_default_input: boolean;
+  legacy_indexes?: number[];
 };
 
 export type RuntimeState = {

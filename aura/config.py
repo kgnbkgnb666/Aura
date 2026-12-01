@@ -17,7 +17,7 @@ LOCAL_CONFIG_NAME = "config.local.json"
 LOCAL_DATA_DIR_NAME = ".aura-local"
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODELS = {"deepseek-v4-flash", "deepseek-v4-pro"}
-SUPPORTED_STT_PROVIDERS = {"doubao-asr", "deepseek-asr", "sensevoice-small", "whisper-large-v3"}
+SUPPORTED_STT_PROVIDERS = {"custom-asr", "doubao-asr", "deepseek-asr", "sensevoice-small", "whisper-large-v3"}
 SUPPORTED_UI_THEMES = {"morning", "night"}
 SUPPORTED_UI_LANGUAGES = {"zh-CN", "zh-TW", "en", "ja"}
 
@@ -123,6 +123,11 @@ class SettingsStore:
         settings.model_cache_dir = self.root_dir / "models"
 
         if not self.path.exists():
+            language_file = self.root_dir / "installer-language.txt"
+            if language_file.is_file():
+                language = language_file.read_text(encoding="ascii").strip()
+                if language in SUPPORTED_UI_LANGUAGES:
+                    settings.ui_language = language
             self.save(settings)
             data: dict[str, Any] = {}
         else:
@@ -148,7 +153,9 @@ class SettingsStore:
         # Consolidate legacy built-in provider choices into the single DeepSeek default.
         # Non-DeepSeek endpoints remain available through the custom compatible interface.
         configured_base_url = str(data.get("llm_base_url") or "")
-        if data.get("llm_provider") == "deepseek" or is_deepseek_endpoint(configured_base_url):
+        if "llm_provider" not in data and (data.get("deepseek_api_key") or data.get("llm_api_key")):
+            data["llm_provider"] = "deepseek"
+        if data.get("llm_provider") == "deepseek" or (data.get("llm_provider") != "custom" and is_deepseek_endpoint(configured_base_url)):
             data["llm_provider"] = "deepseek"
             data["llm_base_url"] = DEEPSEEK_BASE_URL
             if data.get("llm_model") not in DEEPSEEK_MODELS:
@@ -195,7 +202,8 @@ class SettingsStore:
                 settings.deepseek_api_key = legacy_key
             elif settings.llm_provider != "deepseek" and not settings.custom_api_key:
                 settings.custom_api_key = legacy_key
-        if "llm_api_key" in data:
+        retired_skills_removed = isinstance(data.get("rewrite_skills"), list) and len(settings.rewrite_skills) < len(data["rewrite_skills"])
+        if "llm_api_key" in data or retired_skills_removed:
             self.save(settings)
         return settings
 

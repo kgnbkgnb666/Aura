@@ -38,6 +38,7 @@ from .recorder import AudioRecorder
 from .providers.stt.doubao import DoubaoStream, DoubaoTranscriber
 from .runtime import ProcessingJobStore, RuntimeLog
 from .service import AuraService
+from .windows_startup import restore_missing_startup_entry
 
 API_KEY_MASK = "********"
 RELEASES_URL = "https://github.com/kgnbkgnb666/Aura/releases"
@@ -138,6 +139,7 @@ def settings_payload(
     data["deepseek_api_key"] = API_KEY_MASK if settings.deepseek_api_key else ""
     data["custom_api_key"] = API_KEY_MASK if settings.custom_api_key else ""
     data["ark_api_key"] = API_KEY_MASK if settings.ark_api_key else ""
+    data["custom_asr_key"] = API_KEY_MASK if settings.custom_asr_key else ""
     data["asr_api_key"] = API_KEY_MASK if settings.asr_api_key else ""
     data["deepseek_api_key_source"] = "config" if settings.deepseek_api_key else "unset"
     data["custom_api_key_source"] = "config" if settings.custom_api_key else "unset"
@@ -573,6 +575,30 @@ class AuraSidecar:
     def save_llm_settings(self, payload: JsonDict) -> JsonDict:
         with self._lock:
             settings = self.service.settings
+            provider = payload.get("stt_provider", settings.stt_provider)
+            if provider == "custom-asr":
+                asr_url = str(payload.get("custom_asr_url", settings.custom_asr_url)).strip().rstrip("/")
+                parsed = urlparse(asr_url)
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+                    raise ValueError("Invalid ASR URL")
+                asr_model = str(payload.get("custom_asr_model", settings.custom_asr_model)).strip()
+                if not asr_model:
+                    raise ValueError("Missing ASR model")
+            if payload.get("llm_provider") == "custom":
+                from urllib.parse import urlsplit
+                url = str(payload.get("llm_base_url") or "").strip().rstrip("/")
+                parsed = urlsplit(url)
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+                    raise ValueError("Base URL 必须是有效的 HTTP(S) 服务地址")
+                if not str(payload.get("llm_model") or "").strip():
+                    raise ValueError("请填写模型名称")
+                previous = settings.custom_base_url if settings.llm_provider == "doubao" else settings.llm_base_url
+                if previous.rstrip("/") != url:
+                    settings.custom_api_key = ""
+                elif settings.llm_provider == "deepseek":
+                    settings.custom_api_key = settings.deepseek_api_key
+                settings.custom_base_url = url
+                settings.custom_model = str(payload["llm_model"]).strip()
             settings.llm_provider = str(payload.get("llm_provider") or settings.llm_provider)
             settings.llm_base_url = str(payload.get("llm_base_url") or "").strip()
             settings.llm_model = str(payload.get("llm_model") or "").strip()
@@ -584,20 +610,27 @@ class AuraSidecar:
             settings.llm_thinking_enabled = bool(
                 payload.get("llm_thinking_enabled", settings.llm_thinking_enabled)
             )
-            if settings.llm_provider == "deepseek" or is_deepseek_endpoint(settings.llm_base_url):
+            if settings.llm_provider == "deepseek" or (settings.llm_provider != "custom" and is_deepseek_endpoint(settings.llm_base_url)):
                 settings.llm_provider = "deepseek"
                 settings.llm_base_url = DEEPSEEK_BASE_URL
                 if settings.llm_model not in DEEPSEEK_MODELS:
                     settings.llm_model = "deepseek-v4-flash"
             settings.llm_temperature = float(payload.get("llm_temperature", settings.llm_temperature))
             settings.llm_timeout_seconds = int(payload.get("llm_timeout_seconds", settings.llm_timeout_seconds))
-            switch_to_doubao = payload.get("stt_provider") == "doubao-asr" and settings.stt_provider != "doubao-asr"
+            switch_provider = provider in {"doubao-asr", "custom-asr"} and provider != settings.stt_provider
+            if provider == "custom-asr":
+                if asr_url != settings.custom_asr_url:
+                    settings.custom_asr_key = ""
+                if "custom_asr_key" in payload and payload["custom_asr_key"] != API_KEY_MASK:
+                    settings.custom_asr_key = str(payload["custom_asr_key"]).strip()
+                settings.custom_asr_url = asr_url
+                settings.custom_asr_model = asr_model
             if "asr_api_key" in payload and payload["asr_api_key"] != API_KEY_MASK:
                 settings.asr_api_key = str(payload["asr_api_key"] or "").strip()
-            if switch_to_doubao:
-                settings.stt_provider = "doubao-asr"
+            if switch_provider:
+                settings.stt_provider = provider
             self.settings_store.save(settings)
-            if switch_to_doubao:
+            if switch_provider or provider == "custom-asr":
                 self.service.replace_transcriber()
             self.service.compiler = PromptCompiler(self.service._build_llm())
             self.latest_status = "LLM 设置已保存"
@@ -637,11 +670,14 @@ class AuraSidecar:
                 return {"ok": True}
             return {"ok": False, "error": "服务已响应，但未识别出内置测试语音"}
         except Exception as exc:
-            if getattr(exc, "status_code", None) in (401, 403):
+            code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+            if settings.stt_provider == "custom-asr" and code in (401, 403):
+                return {"ok": False, "error": "llm.invalidKey"}
+            if code in (401, 403):
                 return {"ok": False, "error": "语音服务拒绝访问，请核对 Key 和流式语音识别 2.0 小时版开通状态"}
             if isinstance(exc, FileNotFoundError):
                 return {"ok": False, "error": "安装包缺少内置测试音频"}
-            if isinstance(exc, TimeoutError):
+            if isinstance(exc, (TimeoutError, requests.Timeout)):
                 return {"ok": False, "error": "语音服务响应超时"}
             return {"ok": False, "error": "无法完成语音识别测试，请检查网络及语音服务开通状态"}
 
@@ -653,7 +689,7 @@ class AuraSidecar:
     def _test_text_connection(self) -> JsonDict:
         """Send a minimal independent request to verify LLM connectivity."""
         settings = self.service.settings
-        is_deepseek = settings.llm_provider == "deepseek" or is_deepseek_endpoint(settings.llm_base_url)
+        is_deepseek = settings.llm_provider == "deepseek" or (settings.llm_provider != "custom" and is_deepseek_endpoint(settings.llm_base_url))
         is_custom = not is_deepseek and settings.llm_provider != "doubao"
         api_key = settings.deepseek_api_key if is_deepseek else settings.ark_api_key if settings.llm_provider == "doubao" else settings.custom_api_key
         base_url = (settings.llm_base_url or "").strip()
@@ -733,6 +769,8 @@ class AuraSidecar:
                     return {"text": ""}
                 if self.recording_stream:
                     return {"text": self.recording_stream.text, "snapshot": True}
+                if self.service.settings.stt_provider == "custom-asr":
+                    return {"text": ""}
                 audio = recorder.preview_chunk()
             if not audio or not any(audio):
                 return {"text": ""}
@@ -1216,6 +1254,7 @@ def serve(
 
     try:
         app = AuraSidecar()
+        restore_missing_startup_entry(app.service.settings.auto_launch)
     except Exception:
         file_log.critical("Failed to initialize AuraSidecar: %s", traceback.format_exc())
         raise

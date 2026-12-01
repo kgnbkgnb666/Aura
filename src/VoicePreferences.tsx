@@ -3,14 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen, Download, Pencil, Plus, Upload, X } from "lucide-react";
 import { api, type Settings, type RewriteSkill } from "./api";
 
-export const targets = {
-  en: "英语",
-  zh: "中文",
-  ja: "日语",
-  ko: "韩语",
-  fr: "法语",
-  de: "德语",
-  es: "西班牙语",
+import { localText } from "./interfaceText";
+import barGif from "./assets/preview-bar.gif";
+import inputGif from "./assets/preview-input.gif";
+import barStill from "./assets/preview-bar.png";
+import inputStill from "./assets/preview-input.png";
+
+export const languageNames = (locale: string) => {
+  const names = new Intl.DisplayNames([locale || "zh-CN"], {type: "language"});
+  return ["en","zh","ja","ko","fr","de","es","it","pt","ru","ar","hi","th","vi","id","nl","tr"]
+    .map(code => [code, names.of(code) || code]);
 };
 export const defaultKeys = {
   dictate: "RightAlt",
@@ -63,7 +65,7 @@ function ShortcutCapture({ value, onChange }: { value: string; onChange: (value:
     <button
       type="button"
       className={`shortcut-capture${armed ? " armed" : ""}`}
-      aria-label="语音快捷键"
+      aria-label={localText("语音快捷键")}
       onClick={() => {
         if (mouseCommitted.current) {
           mouseCommitted.current = false;
@@ -94,7 +96,7 @@ function ShortcutCapture({ value, onChange }: { value: string; onChange: (value:
         timer.current = window.setTimeout(() => commit(next), 180);
       }}
     >
-      {armed ? (draft ? keyLabel(draft) : "按下键盘快捷或鼠标按钮") : keyLabel(value)}
+      {armed ? (draft ? keyLabel(draft) : localText("按下键盘快捷或鼠标按钮")) : keyLabel(value)}
     </button>
   );
 }
@@ -106,6 +108,7 @@ export function VoicePreferences({
   settings: Settings;
   save: Save;
 }) {
+  const l = (key: string) => localText(key, settings.ui_language);
   const configured = settings.voice_shortcuts ?? defaultKeys;
   const keys = {
     dictate: configured.dictate ?? defaultKeys.dictate,
@@ -117,10 +120,10 @@ export function VoicePreferences({
         <div className="pref-row" key={action}>
           <div>
             <strong>
-              {({ dictate: "语音输入", translate: "语音翻译" }[action])}
+              {l(({ dictate: "语音输入", translate: "语音翻译" }[action]))}
             </strong>
             <small>
-              {({ dictate: "轻按开始，再按一次完成。", translate: "说完后将译文输入到光标处。" }[action])}
+              {l(({ dictate: "轻按开始，再按一次完成。", translate: "说完后将译文输入到光标处。" }[action]))}
             </small>
           </div>
           <ShortcutCapture
@@ -130,49 +133,45 @@ export function VoicePreferences({
         </div>
       ))}
       <div className="pref-row">
-        <strong>翻译目标语言</strong>
+        <strong>{l("翻译目标语言")}</strong>
         <select
-          aria-label="翻译目标语言"
+          aria-label={l("翻译目标语言")}
           value={settings.translation_language ?? "en"}
           onChange={(e) => save({ translation_language: e.target.value })}
         >
-          {Object.entries(targets).map(([k, v]) => (
+          {languageNames(settings.ui_language).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
           ))}
         </select>
       </div>
-      <h3 className="preview-label">语音文字预览</h3>
+      <h3 className="preview-label">{l("语音文字预览")}</h3>
       <div
         className="preview-choices"
         role="radiogroup"
-        aria-label="语音文字预览"
+        aria-label={l("语音文字预览")}
       >
         {(["bar", "input"] as const).map((mode) => (
           <button
             type="button"
+            disabled={settings.stt_provider === "custom-asr"}
             role="radio"
             aria-checked={(settings.preview_mode ?? "bar") === mode}
             key={mode}
             onClick={() => save({ preview_mode: mode })}
           >
-            <div className="preview-example" aria-hidden="true">
-              <span>{mode === "input" ? "明天下午开会" : "▏"}</span>
-              <b>{mode === "bar" ? "明天下午开会  〽" : "〽"}</b>
-            </div>
-            <strong>{mode === "bar" ? "在语音条中" : "在输入框内"}</strong>
-            <small>
-              {mode === "bar"
-                ? "录音时看字幕，完成后写入"
-                : "在光标处预览，完成后写入"}
+            <picture className="preview-demo">
+              <source media="(prefers-reduced-motion: reduce)" srcSet={mode === "bar" ? barStill : inputStill} />
+              <img alt="" src={mode === "bar" ? barGif : inputGif} />
+            </picture>
+            <strong>{l(mode === "bar" ? "在语音条中" : "在输入框内")}</strong>
+            <small>{l(mode === "bar" ? "录音时看字幕，完成后写入" : "在光标处预览，完成后写入")}
             </small>
           </button>
         ))}
       </div>
-      <p className="preview-footnote">
-        预览按短段更新，结束后使用完整录音校正。云端识别会额外转写预览片段。
-      </p>
+      {settings.stt_provider === "custom-asr" && <p className="preview-footnote">{l("录音结束后转写。支持 OpenAI 兼容的音频转录接口。")}</p>}
     </>
   );
 }
@@ -190,6 +189,7 @@ export function RewriteSkills({
   settings: Settings;
   save: (skills: RewriteSkill[]) => Promise<void>;
 }) {
+  const l = (key: string) => localText(key, settings.ui_language);
   const skills = settings.rewrite_skills ?? [];
   const [draft, setDraft] = useState<RewriteSkill | null>(null);
   const [index, setIndex] = useState(-1);
@@ -217,13 +217,13 @@ export function RewriteSkills({
         }
       }}
     >
-      <h3>{index >= 0 ? "编辑 Skill" : "新建 Skill"}</h3>
+      <h3>{l(index >= 0 ? "编辑 Skill" : "新建 Skill")}</h3>
       {(["name", "intent", "instructions"] as const).map((k) => (
         <label key={k}>
           {
-            { name: "名称", intent: "何时使用", instructions: "改写指令" }[
+            l({ name: "名称", intent: "何时使用", instructions: "改写指令" }[
               k
-            ]
+            ])
           }
           <textarea
             required
@@ -236,9 +236,9 @@ export function RewriteSkills({
       ))}
       <div>
         <button type="button" onClick={() => setDraft(null)}>
-          取消
+          {l("取消")}
         </button>{" "}
-        <button className="primary">保存</button>
+        <button className="primary">{l("保存")}</button>
       </div>
     </form>
   );
@@ -254,11 +254,11 @@ export function RewriteSkills({
           }}
         >
           <Plus size={14} />
-          新建
+          {l("新建")}
         </button>
         <button onClick={() => file.current?.click()}>
           <Upload size={14} />
-          导入
+          {l("导入")}
         </button>
         <button
           onClick={() => {
@@ -266,7 +266,7 @@ export function RewriteSkills({
           }}
         >
           <Download size={14} />
-          导出 JSON
+          {l("导出 JSON")}
         </button>
       </div>
       <input
@@ -279,7 +279,7 @@ export function RewriteSkills({
           e.currentTarget.value = "";
           if (!f) return;
           try {
-            if (f.size > 512 * 1024) throw new Error("导入文件不能超过 512 KB");
+            if (f.size > 512 * 1024) throw new Error(l("导入文件不能超过 512 KB"));
             const { skills: add } = await api.importRewriteSkills(
               f.name,
               await f.text(),
@@ -291,7 +291,7 @@ export function RewriteSkills({
               );
               if (!existing) merged.push(s);
               else if (JSON.stringify(existing) !== JSON.stringify(s))
-                throw new Error("同名 Skill 已存在：" + s.name);
+                throw new Error(l("同名 Skill 已存在") + " · " + s.name);
             }
             await persist(merged);
           } catch (e) {
@@ -309,9 +309,9 @@ export function RewriteSkills({
         <section className="skill-item" key={s.name}>
           <div>
             <BookOpen size={16} />
-            <strong>{s.name}</strong>
+            <strong>{l(s.name)}</strong>
           </div>
-          <p>{s.intent}</p>
+          <p>{l(s.intent)}</p>
           <footer>
             <label>
               <input
@@ -325,10 +325,10 @@ export function RewriteSkills({
                   ).catch(fail)
                 }
               />
-              启用
+              {l("启用")}
             </label>
             <button
-              aria-label={"编辑 " + s.name}
+              aria-label={l("编辑") + " " + s.name}
               aria-expanded={index === i && draft !== null}
               onClick={() => {
                 setError("");
@@ -343,9 +343,9 @@ export function RewriteSkills({
               <Pencil size={14} />
             </button>
             <button
-              aria-label={"删除 " + s.name}
+              aria-label={l("删除") + " " + s.name}
               onClick={() => {
-                if (window.confirm("删除 " + s.name + "？"))
+                if (window.confirm(l("删除") + " " + s.name + "？"))
                   void persist(skills.filter((_, n) => n !== i))
                     .then(() => setDraft(null))
                     .catch(fail);

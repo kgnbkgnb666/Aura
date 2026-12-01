@@ -1,6 +1,6 @@
 [package]
 name = "aura"
-version = "0.1.10"
+version = "0.1.11"
 description = "Aura Tauri desktop shell"
 authors = ["Aura"]
 edition = "2021"

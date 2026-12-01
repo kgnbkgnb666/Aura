@@ -8,6 +8,16 @@ def local_store(path, legacy_dir=None):
     return SettingsStore(path, legacy_dir=legacy_dir)
 
 
+def test_install_language_only_seeds_new_profile(tmp_path):
+    store = local_store(tmp_path / "config.local.json")
+    (tmp_path / "installer-language.txt").write_text("ja", encoding="ascii")
+    settings = store.load()
+    assert settings.ui_language == "ja"
+    settings.ui_language = "en"
+    store.save(settings)
+    assert store.load().ui_language == "en"
+
+
 def test_new_local_config_defaults_to_standard_and_ignores_provider_api_key_env(tmp_path, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "must-not-be-imported")
     store = local_store(tmp_path / "config.local.json")
@@ -16,8 +26,8 @@ def test_new_local_config_defaults_to_standard_and_ignores_provider_api_key_env(
 
     assert settings.mode_id == "coding_agent"
     assert settings.deepseek_api_key == ""
-    assert settings.llm_provider == "deepseek"
-    assert settings.llm_model == "deepseek-v4-flash"
+    assert settings.llm_provider == "doubao"
+    assert settings.llm_model == "doubao-seed-2-0-mini-260428"
     assert settings.llm_thinking_enabled is False
     assert settings.history_path == tmp_path / ".aura-local" / "history.sqlite"
     assert store.path.exists()

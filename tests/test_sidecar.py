@@ -31,6 +31,19 @@ def local_app(tmp_path):
     )
 
 
+def test_custom_model_survives_reload_and_key_stays_with_endpoint(tmp_path):
+    app = local_app(tmp_path)
+    payload = dict(llm_provider="custom", llm_base_url="https://api.deepseek.com/v1",
+                   llm_model="deepseek-flash", custom_api_key="test-only")
+    app.save_llm_settings(payload)
+    app = local_app(tmp_path)
+    client = app.service._build_llm()
+    assert (client.model, client.api_key) == ("deepseek-flash", "test-only")
+    app.save_llm_settings({**payload, "llm_base_url": "http://localhost:11434/v1",
+                           "custom_api_key": API_KEY_MASK})
+    assert app.service._build_llm().api_key == ""
+
+
 def test_parent_process_liveness_detection():
     assert _process_is_alive(os.getpid()) is True
     assert _process_is_alive(0) is False
@@ -175,7 +188,7 @@ def test_sidecar_state_has_frontend_contract(tmp_path):
     assert state["runtime"]["latest_job_id"] == ""
     assert state["runtime"]["log_count"] >= 1
     assert "llm_provider" in state["service"]
-    assert state["service"]["stt_provider"] == "deepseek-asr"
+    assert state["service"]["stt_provider"] == "doubao-asr"
     assert state["service"]["transcriber_status"] == "ready"
     assert state["service"]["transcriber_progress"] == 100
 

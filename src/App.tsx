@@ -1,3 +1,5 @@
+import { localText } from "./interfaceText";
+import auraLogo from "../src-tauri/icons/32x32.png";
 import {
   VoicePreferences,
   RewriteSkills,
@@ -50,8 +52,21 @@ import {
 } from "./api";
 import { setUiLanguage, UI_LANGUAGES, type UiLanguage } from "./i18n";
 import "./preferences.css";
+import doubaoLogo from "./assets/doubao.png";
 
 const labels = {
+  autoLaunchMismatch: [
+    "系统未启用此启动项。打开此开关可重新登记。",
+    "系統未啟用此啟動項目。開啟此開關可重新登記。",
+    "The system startup entry is inactive. Turn this on to register it again.",
+    "システムの自動起動が無効です。オンにすると再登録できます。",
+  ],
+  autoLaunchUnavailable: [
+    "无法读取系统的自启动状态。",
+    "無法讀取系統的自動啟動狀態。",
+    "Could not read the system startup status.",
+    "システムの自動起動状態を取得できませんでした。",
+  ],
   installUpdate: ["更新并重启", "更新並重新啟動", "Update and restart", "更新して再起動"],
   downloadingUpdate: ["正在下载更新…", "正在下載更新…", "Downloading update…", "更新をダウンロード中…"],
   installingUpdate: ["正在安装更新…", "正在安裝更新…", "Installing update…", "更新をインストール中…"],
@@ -227,10 +242,12 @@ function Toggle({
   label,
   checked,
   onChange,
+  disabled,
 }: {
   label: string;
   checked: boolean;
   onChange: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -239,6 +256,7 @@ function Toggle({
       role="switch"
       aria-label={label}
       aria-checked={checked}
+      disabled={disabled}
       onClick={onChange}
     >
       <i />
@@ -252,6 +270,7 @@ export default function App() {
   const [state, setState] = useState<AppState>();
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [version, setVersion] = useState("");
+  const [autoLaunchEnabled, setAutoLaunchEnabled] = useState<boolean | null>(null);
   const [updateCheck, setUpdateCheck] = useState<{
     message: string; update?: Update; pending?: boolean; progress?: number;
   }>();
@@ -298,7 +317,7 @@ export default function App() {
         setMic("请说话，观察波形是否随声音变化");
       }
     } catch (e) {
-      setMic(`麦克风测试失败：${message(e)}`);
+      setMic(`${localText("麦克风测试失败")} · ${message(e)}`);
     } finally {
       setMicBusy(false);
     }
@@ -313,16 +332,28 @@ export default function App() {
       s?.ui_language || i18n.language
     ] ?? 0;
   const w: Words = (key) => labels[key][lang];
-  async function checkUpdates() {
-    setUpdateCheck({ message: t("general.checking"), pending: true });
+  const checking = useRef(false);
+  const startupChecked = useRef(false);
+  useEffect(() => {
+    if (version && !startupChecked.current) {
+      startupChecked.current = true;
+      void checkUpdates(true);
+    }
+  }, [version]);
+  async function checkUpdates(quiet = false) {
+    if (checking.current) return;
+    checking.current = true;
+    if (!quiet) setUpdateCheck({ message: t("general.checking"), pending: true });
     try {
       await updateCheck?.update?.close();
       const update = await check({ timeout: 15_000 });
       setUpdateCheck(update
-        ? { message: t("general.available", { version: update.version }), update }
-        : { message: t("general.latest") });
+        ? { message: "", update }
+        : quiet ? undefined : { message: t("general.latest") });
     } catch {
-      setUpdateCheck({ message: t("general.updateError") });
+      if (!quiet) setUpdateCheck({ message: t("general.updateError") });
+    } finally {
+      checking.current = false;
     }
   }
   async function installUpdate(update: Update) {
@@ -354,13 +385,15 @@ export default function App() {
     const id = ++generation.current;
     try {
       await ensureSidecar();
-      const [next, inputs] = await Promise.all([
+      const [next, inputs, systemAutoLaunch] = await Promise.all([
         api.state(),
         api.devices().catch(() => ({ devices: [] })),
+        autostart.isEnabled().catch(() => null),
       ]);
       if (id !== generation.current || saving.current) return;
       setState(next);
       setDevices(inputs.devices);
+      setAutoLaunchEnabled(systemAutoLaunch);
       setError("");
       setRefreshId((n) => n + 1);
     } catch (e) {
@@ -456,8 +489,7 @@ export default function App() {
           })}
         </nav>
         <footer>
-          <span className="pref-version-dot" />
-          Aura{version && " · v" + version}
+          <div className="footer-brand"><img src={auraLogo} alt="" /><span><strong>Aura</strong><small>{version && `v${version}`}</small></span></div>
           <button
             className="pref-github"
             aria-label="Aura GitHub"
@@ -467,7 +499,7 @@ export default function App() {
             <Github size={14} />
           </button>
           <button
-            className="pref-update"
+            className="pref-update" data-available={!!updateCheck?.update}
             aria-label={t("general.checkUpdates")}
             title={t("general.checkUpdates")}
             disabled={!version || updateCheck?.pending}
@@ -478,7 +510,7 @@ export default function App() {
         </footer>
         {updateCheck && (
           <div className="pref-update-result" aria-live="polite">
-            <span>{updateCheck.message}</span>
+            <span>{updateCheck.message || (updateCheck.update && t("general.available", {version: updateCheck.update.version}))}</span>
             {updateCheck.progress !== undefined && (
               <progress max={100} value={updateCheck.progress} aria-label={w("downloadingUpdate")} />
             )}
@@ -524,7 +556,10 @@ export default function App() {
                   <Row title={t("speech.microphone")}>
                     <select
                       aria-label={t("speech.microphone")}
-                      value={s.input_device_index ?? ""}
+                      value={devices.find((device) =>
+                        device.index === s.input_device_index ||
+                        (s.input_device_index != null && device.legacy_indexes?.includes(s.input_device_index)),
+                      )?.index ?? ""}
                       onChange={(e) => {
                         const v = e.target.value;
                         void run(async () => {
@@ -543,8 +578,8 @@ export default function App() {
                       ))}
                     </select>
                   </Row>
-                  <Row title={w("inputLevel")} detail={mic || undefined}>
-                    <div className="mic-wave" role="img" aria-label="麦克风实时音量">
+                  <Row title={w("inputLevel")} detail={localText(mic, s.ui_language) || undefined}>
+                    <div className="mic-wave" role="img" aria-label={localText("麦克风实时音量", s.ui_language)}>
                       {Array.from({ length: 20 }, (_, index) => {
                         const level = micSamples[index - 20 + micSamples.length] || 0;
                         return <i key={index} style={{ height: 2 + Math.min(1, Math.sqrt(level / 1800)) * 22 }} />;
@@ -555,7 +590,7 @@ export default function App() {
                       onClick={() => void toggleMicTest()}
                     >
                       <AudioLines size={14} />
-                      {micTesting ? "结束测试" : t("speech.testMic")}
+                      {micTesting ? localText("结束测试", s.ui_language) : t("speech.testMic")}
                     </button>
                   </Row>
                 </Section>
@@ -595,23 +630,36 @@ export default function App() {
                       ))}
                     </select>
                   </Row>
-                  <Row title={t("general.autoLaunch")}>
+                  <Row
+                    title={t("general.autoLaunch")}
+                    detail={autoLaunchEnabled === null
+                      ? w("autoLaunchUnavailable")
+                      : s.auto_launch && !autoLaunchEnabled
+                        ? w("autoLaunchMismatch")
+                        : undefined}
+                  >
                     <Toggle
                       label={t("general.autoLaunch")}
-                      checked={s.auto_launch}
+                      checked={autoLaunchEnabled === true}
+                      disabled={autoLaunchEnabled === null}
                       onChange={() =>
                         void run(async () => {
-                          const next = !s.auto_launch;
-                          await (next
-                            ? autostart.enable()
-                            : autostart.disable());
+                          const next = !autoLaunchEnabled;
+                          const previous = await autostart.isEnabled();
                           try {
-                            await general({ auto_launch: next });
-                          } catch (e) {
-                            await (next
-                              ? autostart.disable()
-                              : autostart.enable());
-                            throw e;
+                            if (next !== previous) {
+                              await (next ? autostart.enable() : autostart.disable());
+                            }
+                            try {
+                              await general({ auto_launch: next });
+                            } catch (e) {
+                              if (next !== previous) {
+                                await (previous ? autostart.enable() : autostart.disable());
+                              }
+                              throw e;
+                            }
+                          } finally {
+                            setAutoLaunchEnabled(await autostart.isEnabled().catch(() => null));
                           }
                         })
                       }
@@ -733,65 +781,106 @@ function Services({
   update: (v: AppState) => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(s);
+  const [draft, setDraft] = useState(() => s.llm_provider === "deepseek"
+    ? { ...s, custom_api_key: s.deepseek_api_key } : s);
   const [status, setStatus] = useState("");
+  const l = (key: string) => localText(key, s.ui_language);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (status) notice.current?.scrollIntoView({ block: "nearest" }); }, [status]);
+  const [customSpeech, setCustomSpeech] = useState(s.stt_provider === "custom-asr");
+  const [asrUrl, setAsrUrl] = useState(s.custom_asr_url || "");
+  const [asrModel, setAsrModel] = useState(s.custom_asr_model || "whisper-1");
+  const [speechKey, setSpeechKey] = useState(s.custom_asr_key || "");
   const [asrKey, setAsrKey] = useState(s.asr_api_key || "");
-  const keyField = "ark_api_key" as const;
-  const keyLabel = "火山方舟 API Key";
+  const arkUrl = "https://ark.cn-beijing.volces.com/api/v3";
+  const arkModel = "doubao-seed-2-0-mini-260428";
+  const [custom, setCustom] = useState(s.llm_provider !== "doubao");
+  const savedCustomUrl = s.llm_provider === "doubao" ? s.custom_base_url : s.llm_base_url;
+  const [customUrl, setCustomUrl] = useState(savedCustomUrl || "");
+  const [customModel, setCustomModel] = useState((custom ? s.llm_model : s.custom_model) || "");
+  const [doubaoModel, setDoubaoModel] = useState(custom ? arkModel : s.llm_model);
+  const keyField = custom ? "custom_api_key" : "ark_api_key";
+  const keyLabel = "API Key";
   const field = (key: keyof Settings, value: string) => {
     setStatus("");
     setDraft((v) => ({ ...v, [key]: value }));
   };
   async function save(test: boolean) {
+    for (const url of [customSpeech ? asrUrl : null, custom ? customUrl : null]) {
+      if (url === null) continue;
+      try {
+        const parsed = new URL(url);
+        if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw Error();
+      } catch { setStatus(l("请填写服务商的有效 URL")); return; }
+    }
+    if (!(custom ? customModel : doubaoModel).trim() || (customSpeech && !asrModel.trim())) {
+      setStatus(l("请填写模型名称")); return;
+    }
+    setStatus(test ? w("testing") : "");
     const next = await api.saveLlm({
-      ark_api_key: draft.ark_api_key || "",
+      [keyField]: draft[keyField] || "",
       asr_api_key: asrKey.trim(),
-      stt_provider: "doubao-asr",
-      llm_provider: "doubao",
-      llm_base_url: "https://ark.cn-beijing.volces.com/api/v3",
-      llm_model: "doubao-seed-2-0-mini-260428",
+      stt_provider: customSpeech ? "custom-asr" : "doubao-asr",
+      ...(customSpeech ? {custom_asr_url: asrUrl.trim(), custom_asr_model: asrModel.trim(), custom_asr_key: speechKey.trim()} : {}),
+      llm_provider: custom ? "custom" : "doubao",
+      llm_base_url: custom ? customUrl.trim() : arkUrl,
+      llm_model: (custom ? customModel : doubaoModel).trim(),
     });
     update(next.state);
     setDraft(next.state.settings);
+    setSpeechKey(next.state.settings.custom_asr_key);
     setAsrKey(next.state.settings.asr_api_key || "");
     if (test) {
       const result = await api.testLlm();
-      const asr = result.asr.ok ? w("ready") : t(result.asr.error || "llm.testFailed");
-      const llm = result.llm.ok ? w("ready") : t(result.llm.error || "llm.testFailed");
-      setStatus(`${w("recognition")}：${asr} · ${w("text")}：${llm}`);
+      const summary = (r: {ok: boolean; error?: string}) => {
+        if (r.ok) return w("ready");
+        const error = r.error || "";
+        if (/请填写|请先填写|notConfigured/.test(error)) return l("缺少密钥");
+        if (/拒绝访问|invalidKey/.test(error)) return l("检查密钥");
+        if (/超时|timeout/i.test(error)) return l("连接超时");
+        return l("连接失败");
+      };
+      setStatus(`${l("语音")} · ${summary(result.asr)}　 ${l("文字")} · ${summary(result.llm)}`);
     } else setStatus(w("saved"));
   }
+  function providerPicker(selected: boolean, choose: (value: boolean) => void, label: string) {
+    return <div className="provider-select">
+      {!selected && <img src={doubaoLogo} alt="" />}
+      <select aria-label={label} value={selected ? "custom" : "doubao"} onChange={e => {choose(e.target.value === "custom"); setStatus("");}}>
+        <option value="doubao">{l("豆包")}</option><option value="custom">{l("自定义")}</option>
+      </select>
+    </div>;
+  }
+  async function submit(test: boolean) {
+    try { await save(test); }
+    catch (e) { setStatus(test ? l("连接失败") : message(e)); }
+  }
   return (
-    <>
+    <div className="services" onChangeCapture={() => setStatus("")}>
+      {status && <div ref={notice} className="pref-alert" role="status">{status}</div>}
       <Section title={w("recognition")} icon={<Mic size={16} />}>
-        <Row
-          title={t("speech.model")}
-          detail="速度快 延迟低 适合实时语音输入"
-        >
-          <span className="model-fixed">豆包流式 ASR 2.0</span>
-        </Row>
-          <Row title="豆包 ASR API Key">
-            <input
-              type="password"
-              autoComplete="off"
-              aria-label="豆包 ASR API Key"
-              value={asrKey}
-              onChange={(e) => {
-                setStatus("");
-                setAsrKey(e.target.value);
-              }}
-            />
-          </Row>
+        <Row title={w("provider")}>{providerPicker(customSpeech, setCustomSpeech, w("recognition"))}</Row>
+        {customSpeech && <Row title="Base URL" detail={l("录音结束后转写。支持 OpenAI 兼容的音频转录接口。")}>
+          <input aria-label="ASR Base URL" placeholder={l("服务商提供的 Base URL")} value={asrUrl} onChange={e => {setAsrUrl(e.target.value); setSpeechKey("");}} />
+        </Row>}
+        <Row title={t("speech.model")}>{customSpeech
+          ? <input aria-label="ASR model" value={asrModel} onChange={e => setAsrModel(e.target.value)} />
+          : <span className="model-fixed">{l("豆包")} ASR 2.0</span>}</Row>
+        <Row title="API Key"><input type="password" aria-label="ASR API Key" autoComplete="off"
+          value={customSpeech ? speechKey : asrKey} onFocus={e => e.target.select()} onChange={e => (customSpeech ? setSpeechKey : setAsrKey)(e.target.value)} /></Row>
       </Section>
       <Section title={w("text")} icon={<SlidersHorizontal size={16} />}>
-        <Row title={w("provider")}>
-          <span className="model-fixed">豆包 Seed 2.0 Mini</span>
-        </Row>
+        <Row title={w("provider")}>{providerPicker(custom, setCustom, w("text"))}</Row>
+        {custom && <Row title="Base URL" detail={t("llm.customNote")}>
+          <input aria-label="Base URL" value={customUrl} placeholder={l("服务商提供的 Base URL")}
+            onChange={e => { setCustomUrl(e.target.value); field("custom_api_key", ""); }} />
+        </Row>}
         <Row title={t("llm.modelName")}>
-          <span className="model-fixed">doubao-seed-2-0-mini-260428</span>
+          <input aria-label={t("llm.modelName")} placeholder={t("llm.modelPlaceholder")}
+            value={custom ? customModel : doubaoModel}
+            onChange={e => { (custom ? setCustomModel : setDoubaoModel)(e.target.value); setStatus(""); }} />
         </Row>
-          <Row key={keyField} title={keyLabel}
-            detail={!s.ark_api_key ? "尚未配置。请填写方舟密钥后保存并测试连接。" : undefined}>
+          <Row key={keyField} title={keyLabel}>
             <input
               type="password"
               aria-label={keyLabel}
@@ -802,19 +891,19 @@ function Services({
             />
           </Row>
         <div className="pref-actions">
-          <span role="status">{status}</span>
-          <button onClick={() => void run(() => save(true))}>
-            测试连接
+
+          <button onClick={() => void run(() => submit(true))}>
+            {t("llm.testConnection")}
           </button>
           <button
             className="primary"
-            onClick={() => void run(() => save(false))}
+            onClick={() => void run(() => submit(false))}
           >
             {t("common.save")}
           </button>
         </div>
       </Section>
-    </>
+    </div>
   );
 }
 

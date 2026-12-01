@@ -53,7 +53,8 @@ def test_only_matching_enabled_skill_reaches_rewrite(tmp_path, monkeypatch):
     s = app.service
     client = s.compiler.llm
     monkeypatch.setattr(client, "name", "test")
-    s.settings.rewrite_skills[1]["enabled"] = False
+    assert [skill["name"] for skill in s.settings.rewrite_skills] == ["去 AI 味"]
+    s.settings.rewrite_skills.append(dict(name="Disabled", intent="test", instructions="unused", enabled=False))
     calls = []
     def chat(messages):
         calls.append(messages)

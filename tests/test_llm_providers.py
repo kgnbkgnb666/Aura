@@ -75,7 +75,7 @@ def test_service_builds_anonymous_custom_provider():
 
 def test_service_uses_deepseek_v4_flash_without_thinking_by_default():
     service = object.__new__(AuraService)
-    service.settings = Settings(deepseek_api_key="secret")
+    service.settings = Settings(llm_provider="deepseek", llm_base_url="https://api.deepseek.com", llm_model="deepseek-v4-flash", deepseek_api_key="secret")
 
     client = service._build_llm()
 

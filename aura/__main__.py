@@ -5,38 +5,15 @@ import sys
 from pathlib import Path
 
 from .compiler import PromptCompiler
-from .config import SettingsStore, is_deepseek_endpoint
+from .config import SettingsStore
 from .models import CompileRequest
 from .modes import ModeRegistry
-from .providers.llm import OpenAICompatibleClient, RuleBasedCompiler
 from .service import AuraService
 
 
 def build_compiler():
     settings = SettingsStore().load()
-    is_deepseek = settings.llm_provider == "deepseek" or is_deepseek_endpoint(
-        settings.llm_base_url
-    )
-    is_custom = not is_deepseek
-    api_key = settings.deepseek_api_key if is_deepseek else settings.custom_api_key
-    if api_key or (
-        is_custom and settings.llm_base_url and settings.llm_model
-    ):
-        llm = OpenAICompatibleClient(
-            base_url=settings.llm_base_url,
-            api_key=api_key,
-            model=settings.llm_model,
-            temperature=settings.llm_temperature,
-            timeout_seconds=settings.llm_timeout_seconds,
-            allow_anonymous=is_custom and not api_key,
-            thinking_enabled=(
-                settings.llm_thinking_enabled
-                if is_deepseek
-                else None
-            ),
-        )
-    else:
-        llm = RuleBasedCompiler()
+    llm = AuraService.build_llm(settings)
     return PromptCompiler(llm), settings
 
 
