@@ -27,12 +27,7 @@ export type Settings = {
   push_to_talk_key: string;
   input_device_index: number | null;
   stt_provider: string;
-  custom_asr_url: string;
-  custom_asr_model: string;
-  custom_asr_key: string;
-  asr_api_key: string;
-  asr_ws_url: string;
-  asr_resource_id: string;
+  qwen_api_key: string;
   model_cache_dir: string | null;
   ui_theme: "morning" | "night";
   ui_language: "zh-CN" | "zh-TW" | "en" | "ja";
@@ -42,7 +37,6 @@ export type Settings = {
   custom_api_key: string;
   custom_base_url: string;
   custom_model: string;
-  ark_api_key: string;
   deepseek_api_key_source?: "config" | "unset";
   custom_api_key_source?: "config" | "unset";
   llm_model: string;
@@ -342,6 +336,12 @@ export const api = {
     request<{ state: AppState }>("/api/settings/speech", {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+  revealApiKey: (field: "qwen_api_key" | "deepseek_api_key" | "custom_api_key", signal: AbortSignal) =>
+    request<{ value: string }>("/api/settings/reveal-key", {
+      method: "POST",
+      body: JSON.stringify({ field }),
+      signal,
     }),
   saveLlm: (payload: Partial<Settings>) =>
     request<{ state: AppState }>("/api/settings/llm", {

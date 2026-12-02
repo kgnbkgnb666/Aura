@@ -35,7 +35,13 @@ fn key_code(key: &str) -> Option<u32> {
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 
 pub fn set_capture(active: bool) {
-    CAPTURING.store(active, Ordering::Relaxed);
+    if CAPTURING.swap(active, Ordering::Relaxed) != active {
+        let mut state = keyboard().lock().unwrap();
+        state.down.clear();
+        state.used.clear();
+        state.swallowed.clear();
+        state.synthetic_ctrl = false;
+    }
 }
 
 struct Keyboard {
@@ -47,6 +53,12 @@ struct Keyboard {
 }
 
 impl Keyboard {
+    fn discard_released(&mut self, current: u32, is_down: impl Fn(u32) -> bool) {
+        self.down.retain(|key| *key == current || is_down(*key));
+        self.used.retain(|key| self.down.contains(key));
+        self.swallowed.retain(|key| self.down.contains(key));
+    }
+
     fn handle(&mut self, key: u32, pressed: bool) -> (bool, Option<&'static str>) {
         // Windows reports Right Alt (AltGr) as Ctrl-down, RightAlt-down.
         // Remove that synthetic Ctrl before matching the configured tap.
@@ -61,7 +73,9 @@ impl Keyboard {
         }
         if !pressed {
             let swallow = self.swallowed.remove(&key);
-            let single = self.down.remove(&key) && !self.used.remove(&key);
+            let was_down = self.down.remove(&key);
+            let was_used = self.used.remove(&key);
+            let single = was_down && !was_used;
             return (
                 swallow,
                 self.bindings
@@ -115,11 +129,15 @@ fn keyboard() -> &'static Mutex<Keyboard> {
     })
 }
 
-pub fn handle(key: u32, pressed: bool) -> (bool, Option<&'static str>) {
+pub fn handle(key: u32, pressed: bool, is_down: impl Fn(u32) -> bool) -> (bool, Option<&'static str>) {
     if CAPTURING.load(Ordering::Relaxed) {
         return (false, None);
     }
-    keyboard().lock().unwrap().handle(key, pressed)
+    let mut state = keyboard().lock().unwrap();
+    if pressed {
+        state.discard_released(key, is_down);
+    }
+    state.handle(key, pressed)
 }
 
 #[tauri::command]
@@ -191,6 +209,22 @@ mod tests {
         assert_eq!(k.handle(0xa2, true), (false, None));
         assert_eq!(k.handle(0xa5, true), (true, None));
         assert_eq!(k.handle(0xa2, false), (true, None));
+        assert_eq!(k.handle(0xa5, false), (true, Some("start")));
+    }
+
+    #[test]
+    fn missing_release_from_another_window_does_not_block_a_tap() {
+        let mut k = Keyboard {
+            bindings: vec![Binding { keys: vec![0xa5], event: "start" }],
+            down: HashSet::new(),
+            used: HashSet::new(),
+            swallowed: HashSet::new(),
+            synthetic_ctrl: false,
+        };
+        k.handle(0x41, true);
+        k.handle(0x42, true);
+        k.discard_released(0xa5, |_| false);
+        assert_eq!(k.handle(0xa5, true), (true, None));
         assert_eq!(k.handle(0xa5, false), (true, Some("start")));
     }
 }

@@ -1,4 +1,9 @@
 const translations: Record<string, string[]> = {
+  "显示密钥": ["顯示金鑰", "Show API key", "API キーを表示"],
+  "隐藏密钥": ["隱藏金鑰", "Hide API key", "API キーを隠す"],
+  "导出": ["匯出", "Export", "エクスポート"],
+  "实时字幕与转写由千问提供": ["即時字幕與轉錄由千問提供", "Qwen provides live captions and transcription", "リアルタイム字幕と文字起こしは Qwen が担当します"],
+  "用于听写润色、翻译和选区改写": ["用於聽寫潤飾、翻譯及選取範圍改寫", "Used for dictation cleanup, translation, and rewriting", "音声入力の整文、翻訳、選択範囲の編集に使用します"],
   "去 AI 味": ["去 AI 味", "Natural writing", "自然な文章に"],
   "用户想消除套话、改得更自然、像本人写的。": ["使用者希望刪除套話，讓文字更自然、更像本人。", "Remove stock phrases and keep the writer’s own voice.", "定型句を減らし、書き手自身の自然な文体に整えます。"],
   "自定义": [

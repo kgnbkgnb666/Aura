@@ -107,10 +107,10 @@ def test_model_connection_checks_asr_without_microphone_or_ark_key(tmp_path, mon
     import wave
 
     app = local_app(tmp_path)
-    app.service.settings.stt_provider = "doubao-asr"
-    app.service.settings.asr_api_key = "asr-test-key"
-    app.service.settings.llm_provider = "doubao"
-    app.service.settings.llm_base_url = "https://ark.cn-beijing.volces.com/api/v3"
+    app.service.settings.stt_provider = "qwen-message"
+    app.service.settings.qwen_api_key = "asr-test-key"
+    app.service.settings.llm_provider = "deepseek"
+    app.service.settings.llm_base_url = "https://api.deepseek.com"
 
     def transcribe(path):
         with wave.open(str(path), "rb") as source:
@@ -188,7 +188,7 @@ def test_sidecar_state_has_frontend_contract(tmp_path):
     assert state["runtime"]["latest_job_id"] == ""
     assert state["runtime"]["log_count"] >= 1
     assert "llm_provider" in state["service"]
-    assert state["service"]["stt_provider"] == "doubao-asr"
+    assert state["service"]["stt_provider"] == "qwen-message"
     assert state["service"]["transcriber_status"] == "ready"
     assert state["service"]["transcriber_progress"] == 100
 
@@ -213,7 +213,7 @@ def test_sidecar_job_contract(tmp_path):
 def test_voice_edit_recovers_final_text_across_restart(tmp_path, monkeypatch):
     app = local_app(tmp_path)
     monkeypatch.setattr(app.service, "transcribe", lambda *a, **kw: "改成周四")
-    def compose(spoken, selected):
+    def compose(spoken, selected, context):
         assert (spoken, selected) == ("改成周四", "周三开会")
         return "周四开会"
 
@@ -226,7 +226,7 @@ def test_voice_edit_recovers_final_text_across_restart(tmp_path, monkeypatch):
     assert entry["compiled_text"] == "周四开会"
 
 
-def test_settings_dictionary_persists_and_reaches_text_model(tmp_path, monkeypatch):
+def test_settings_dictionary_persists_without_reaching_text_model(tmp_path, monkeypatch):
     app = local_app(tmp_path)
     app.save_general_settings({"vocabulary": [" WebView2 ", "WebView2"]})
     restored = local_app(tmp_path)
@@ -234,29 +234,33 @@ def test_settings_dictionary_persists_and_reaches_text_model(tmp_path, monkeypat
     llm = restored.service.compiler.llm
     monkeypatch.setattr(llm, "name", "test")
     def chat(messages):
-        assert "WebView2" in messages[0]["content"]
+        assert all("WebView2" not in message["content"] for message in messages)
+        assert "历史输入" in messages[0]["content"]
+        assert "25%" in messages[0]["content"]
+        content = json.loads(messages[1]["content"])
+        assert content["背景"] == "应用：wechat.exe\n历史输入：\n昨天发了安装包"
+        assert content["当前输入"] == "web view two"
         return "WebView2"
     monkeypatch.setattr(llm, "chat", chat)
-    assert restored.service.compose_dictation("web view two") == "WebView2"
+    assert restored.service.compose_dictation("web view two", context="应用：wechat.exe\n历史输入：\n昨天发了安装包") == "WebView2"
 
 
 def test_history_search_delete_and_disabled_save(tmp_path, monkeypatch):
     app = local_app(tmp_path)
-    monkeypatch.setattr(app.service, "transcribe", lambda *args, **kwargs: "原话")
-    monkeypatch.setattr(app.service, "compose_dictation", lambda *args: "整理结果")
+    monkeypatch.setattr(app.service, "transcribe", lambda *args, **kwargs: "识别结果")
     def record():
         wav = tmp_path / "test.wav"
         job = app._create_job(RecordingResult(wav, 1, 100, 100))
         app._process_recording_job(job["id"], wav, True)
     record()
     row, = app.history_entries({"query": "结果"})["entries"]
-    assert row["raw_transcript"] == "原话"
+    assert row["raw_transcript"] == "识别结果"
     app.delete_entry({"id": row["id"]})
     app.save_general_settings({"save_history": False})
     record()
     app.save_general_settings({"save_history": True})
     record()
-    rows = app.history_entries({"query": "原话"})["entries"]
+    rows = app.history_entries({"query": "识别结果"})["entries"]
     assert len(rows) == 1 and rows[0]["id"] != row["id"]
     app.clear_history()
     assert app.history_entries({})["entries"] == []
@@ -575,20 +579,22 @@ def test_scanning_new_skill_directory_replaces_previous_scanned_results(tmp_path
 def test_model_service_saves_both_keys_and_retains_masked_key(tmp_path):
     app = local_app(tmp_path)
     payload = {
-        "llm_provider": "doubao",
-        "llm_base_url": "https://ark.cn-beijing.volces.com/api/v3",
-        "llm_model": "doubao-seed-2-0-mini-260428",
-        "stt_provider": "doubao-asr",
-        "asr_api_key": " asr-test-key ",
-        "ark_api_key": "ark-test-key",
+        "llm_provider": "deepseek",
+        "llm_base_url": "https://api.deepseek.com",
+        "llm_model": "deepseek-flash",
+                "qwen_api_key": " asr-test-key ",
+        "deepseek_api_key": "ark-test-key",
     }
     state = app.save_llm_settings(payload)["state"]["settings"]
-    assert state["asr_api_key"] == state["ark_api_key"] == API_KEY_MASK
-    assert app.service.transcriber.name == "doubao-asr"
-    app.save_llm_settings({**payload, "asr_api_key": API_KEY_MASK, "ark_api_key": ""})
+    assert state["qwen_api_key"] == state["deepseek_api_key"] == API_KEY_MASK
+    assert app.reveal_api_key({"field": "qwen_api_key"}) == {"value": "asr-test-key"}
+    with pytest.raises(ValueError):
+        app.reveal_api_key({"field": "llm_base_url"})
+    assert app.service.transcriber.name == "qwen-message"
+    app.save_llm_settings({**payload, "qwen_api_key": API_KEY_MASK, "deepseek_api_key": ""})
     saved = app.settings_store.load()
-    assert saved.asr_api_key == "asr-test-key"
-    assert saved.ark_api_key == ""
+    assert saved.qwen_api_key == "asr-test-key"
+    assert saved.deepseek_api_key == ""
 
 
 def test_sidecar_saves_keyless_custom_llm_configuration(tmp_path):
@@ -701,14 +707,14 @@ def test_environment_variable_does_not_override_saved_config(tmp_path, monkeypat
     assert payload["state"]["settings"]["deepseek_api_key_source"] == "config"
 
 
-def test_sidecar_switches_to_whisper_large_v3(tmp_path, monkeypatch):
+def test_sidecar_ignores_legacy_asr_provider(tmp_path, monkeypatch):
     app = local_app(tmp_path)
     monkeypatch.setattr(app.service, "warm_up_transcriber_background", lambda on_status=None, on_fallback=None: None)
 
     payload = app.save_speech_settings({"stt_provider": "whisper-large-v3"})
 
-    assert app.service.transcriber.name == "whisper-large-v3"
-    assert payload["state"]["settings"]["stt_provider"] == "whisper-large-v3"
+    assert app.service.transcriber.name == "qwen-message"
+    assert payload["state"]["settings"]["stt_provider"] == "qwen-message"
 
 
 def test_switching_stt_while_previous_model_loads_starts_new_warmup(tmp_path, monkeypatch):
@@ -740,7 +746,8 @@ def test_switching_stt_while_previous_model_loads_starts_new_warmup(tmp_path, mo
     assert entered.wait(timeout=2)
 
     monkeypatch.setattr(app.service, "_build_transcriber", lambda: new)
-    app.save_speech_settings({"stt_provider": "whisper-large-v3"})
+    app.service.replace_transcriber()
+    app.service.warm_up_transcriber_background()
 
     assert new_started.wait(timeout=2)
     release.set()

@@ -151,12 +151,16 @@ html[data-view="overlay"] #root {
 .translation-strip span {
   opacity: 0.7;
 }
-.translation-strip select {
+.translation-strip .translation-target {
   color: white;
   background: #354b45;
   border: 0;
   border-radius: 9px;
   padding: 2px 6px;
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 html[data-view="inline"],
 html[data-view="inline"] body {

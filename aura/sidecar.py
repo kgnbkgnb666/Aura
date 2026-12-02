@@ -28,14 +28,14 @@ from .compiler import PromptCompiler
 from .config import (
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODELS,
-    SUPPORTED_STT_PROVIDERS,
     SettingsStore,
     is_deepseek_endpoint,
 )
 from .models import DeviceInfo, Mode, RecordingResult, Session, Settings, Skill
 from .modes import ModeRegistry
 from .recorder import AudioRecorder
-from .providers.stt.doubao import DoubaoStream, DoubaoTranscriber
+from .app_context import foreground_app
+from .providers.stt.qwen import QwenStream, QwenTranscriber
 from .runtime import ProcessingJobStore, RuntimeLog
 from .service import AuraService
 from .windows_startup import restore_missing_startup_entry
@@ -138,13 +138,9 @@ def settings_payload(
     data = asdict(settings)
     data["deepseek_api_key"] = API_KEY_MASK if settings.deepseek_api_key else ""
     data["custom_api_key"] = API_KEY_MASK if settings.custom_api_key else ""
-    data["ark_api_key"] = API_KEY_MASK if settings.ark_api_key else ""
-    data["custom_asr_key"] = API_KEY_MASK if settings.custom_asr_key else ""
-    data["asr_api_key"] = API_KEY_MASK if settings.asr_api_key else ""
+    data["qwen_api_key"] = API_KEY_MASK if settings.qwen_api_key else ""
     data["deepseek_api_key_source"] = "config" if settings.deepseek_api_key else "unset"
     data["custom_api_key_source"] = "config" if settings.custom_api_key else "unset"
-    data["ark_api_key_source"] = "config" if settings.ark_api_key else "unset"
-    data["asr_api_key_source"] = "config" if settings.asr_api_key else "unset"
     if data.get("history_path"):
         data["history_path"] = str(data["history_path"])
     if data.get("model_cache_dir"):
@@ -270,9 +266,11 @@ class AuraSidecar:
         )
         self.logs = RuntimeLog()
         self.jobs = ProcessingJobStore()
+        self.recent_dictations = []
+        self.recording_context = ("", "")
         self._preview_lock = threading.Lock()
         self.recorder: AudioRecorder | None = None
-        self.recording_stream: DoubaoStream | None = None
+        self.recording_stream: QwenStream | None = None
         self.last_test_wav: Path | None = None
         self.mic_test_recorder: AudioRecorder | None = None
         self.mic_test_volume = 0.0
@@ -533,6 +531,8 @@ class AuraSidecar:
             settings.push_to_talk_key = str(payload.get("push_to_talk_key") or settings.push_to_talk_key)
             settings.auto_copy = bool(payload.get("auto_copy", settings.auto_copy))
             settings.save_history = bool(payload.get("save_history", settings.save_history))
+            if not settings.save_history:
+                self.recent_dictations.clear()
             settings.auto_launch = bool(payload.get("auto_launch", settings.auto_launch))
             theme = str(payload.get("ui_theme") or settings.ui_theme)
             settings.ui_theme = theme if theme in {"morning", "night"} else "morning"
@@ -546,44 +546,24 @@ class AuraSidecar:
     def save_speech_settings(self, payload: JsonDict) -> JsonDict:
         with self._lock:
             settings = self.service.settings
-            previous_cache_dir = settings.model_cache_dir
-            previous_provider = settings.stt_provider
             settings.input_device_index = payload.get("input_device_index", settings.input_device_index)
-            for field in ("asr_api_key", "asr_ws_url", "asr_resource_id"):
-                if field in payload and payload[field] != API_KEY_MASK:
-                    setattr(settings, field, str(payload[field] or "").strip())
-            cache_dir = str(payload.get("model_cache_dir") or "").strip()
-            if cache_dir:
-                settings.model_cache_dir = Path(cache_dir)
-            provider = str(payload.get("stt_provider") or settings.stt_provider)
-            settings.stt_provider = (
-                provider
-                if provider in SUPPORTED_STT_PROVIDERS
-                else "sensevoice-small"
-            )
-            if settings.model_cache_dir != previous_cache_dir or settings.stt_provider != previous_provider:
-                self.service.replace_transcriber()
-                self.service.warm_up_transcriber_background(
-                    on_status=self.set_status,
-                    on_fallback=self._on_stt_fallback,
-                )
             self.settings_store.save(settings)
             self.latest_status = "语音设置已保存"
             self.logs.info("settings", "Speech settings saved")
             return {"state": self.state()}
 
+    def reveal_api_key(self, payload: JsonDict) -> JsonDict:
+        field = payload.get("field")
+        if field not in ("deepseek_api_key", "custom_api_key", "qwen_api_key"):
+            raise ValueError("Unknown API key")
+        with self._lock:
+            return {"value": getattr(self.service.settings, field)}
+
     def save_llm_settings(self, payload: JsonDict) -> JsonDict:
         with self._lock:
             settings = self.service.settings
-            provider = payload.get("stt_provider", settings.stt_provider)
-            if provider == "custom-asr":
-                asr_url = str(payload.get("custom_asr_url", settings.custom_asr_url)).strip().rstrip("/")
-                parsed = urlparse(asr_url)
-                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-                    raise ValueError("Invalid ASR URL")
-                asr_model = str(payload.get("custom_asr_model", settings.custom_asr_model)).strip()
-                if not asr_model:
-                    raise ValueError("Missing ASR model")
+            if payload.get("llm_provider") == "doubao":
+                raise ValueError("请选择 DeepSeek 或自定义文字服务")
             if payload.get("llm_provider") == "custom":
                 from urllib.parse import urlsplit
                 url = str(payload.get("llm_base_url") or "").strip().rstrip("/")
@@ -592,18 +572,16 @@ class AuraSidecar:
                     raise ValueError("Base URL 必须是有效的 HTTP(S) 服务地址")
                 if not str(payload.get("llm_model") or "").strip():
                     raise ValueError("请填写模型名称")
-                previous = settings.custom_base_url if settings.llm_provider == "doubao" else settings.llm_base_url
+                previous = settings.custom_base_url if settings.llm_provider == "deepseek" else settings.llm_base_url
                 if previous.rstrip("/") != url:
                     settings.custom_api_key = ""
-                elif settings.llm_provider == "deepseek":
-                    settings.custom_api_key = settings.deepseek_api_key
                 settings.custom_base_url = url
                 settings.custom_model = str(payload["llm_model"]).strip()
             settings.llm_provider = str(payload.get("llm_provider") or settings.llm_provider)
             settings.llm_base_url = str(payload.get("llm_base_url") or "").strip()
             settings.llm_model = str(payload.get("llm_model") or "").strip()
             # The mask means unchanged; empty input clears the selected key.
-            for field in ("deepseek_api_key", "custom_api_key", "ark_api_key"):
+            for field in ("deepseek_api_key", "custom_api_key", "qwen_api_key"):
                 raw_value = payload.get(field)
                 if raw_value is not None and raw_value != API_KEY_MASK:
                     setattr(settings, field, str(raw_value).strip())
@@ -617,21 +595,7 @@ class AuraSidecar:
                     settings.llm_model = "deepseek-v4-flash"
             settings.llm_temperature = float(payload.get("llm_temperature", settings.llm_temperature))
             settings.llm_timeout_seconds = int(payload.get("llm_timeout_seconds", settings.llm_timeout_seconds))
-            switch_provider = provider in {"doubao-asr", "custom-asr"} and provider != settings.stt_provider
-            if provider == "custom-asr":
-                if asr_url != settings.custom_asr_url:
-                    settings.custom_asr_key = ""
-                if "custom_asr_key" in payload and payload["custom_asr_key"] != API_KEY_MASK:
-                    settings.custom_asr_key = str(payload["custom_asr_key"]).strip()
-                settings.custom_asr_url = asr_url
-                settings.custom_asr_model = asr_model
-            if "asr_api_key" in payload and payload["asr_api_key"] != API_KEY_MASK:
-                settings.asr_api_key = str(payload["asr_api_key"] or "").strip()
-            if switch_provider:
-                settings.stt_provider = provider
             self.settings_store.save(settings)
-            if switch_provider or provider == "custom-asr":
-                self.service.replace_transcriber()
             self.service.compiler = PromptCompiler(self.service._build_llm())
             self.latest_status = "LLM 设置已保存"
             self.logs.info("settings", "LLM settings saved")
@@ -640,6 +604,7 @@ class AuraSidecar:
     def clear_all_data(self, payload: JsonDict) -> JsonDict:
         """Clear all user data including config and history. Requires restart."""
         with self._lock:
+            self.recent_dictations.clear()
             success = self.settings_store.clear_all_data()
             if success:
                 self.latest_status = "所有数据已清除，请重启应用"
@@ -661,8 +626,8 @@ class AuraSidecar:
 
     def _test_asr_connection(self) -> JsonDict:
         settings = self.service.settings
-        if settings.stt_provider == "doubao-asr" and not settings.asr_api_key.strip():
-            return {"ok": False, "error": "请填写豆包语音控制台的 ASR API Key"}
+        if settings.stt_provider == "qwen-message" and not settings.qwen_api_key.strip():
+            return {"ok": False, "error": "请填写百炼 API Key"}
         try:
             sample = Path(__file__).with_name("assets") / "asr-test.wav"
             text = self.service.transcribe(sample).strip()
@@ -671,10 +636,8 @@ class AuraSidecar:
             return {"ok": False, "error": "服务已响应，但未识别出内置测试语音"}
         except Exception as exc:
             code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-            if settings.stt_provider == "custom-asr" and code in (401, 403):
-                return {"ok": False, "error": "llm.invalidKey"}
             if code in (401, 403):
-                return {"ok": False, "error": "语音服务拒绝访问，请核对 Key 和流式语音识别 2.0 小时版开通状态"}
+                return {"ok": False, "error": "语音服务拒绝访问，请核对百炼 API Key"}
             if isinstance(exc, FileNotFoundError):
                 return {"ok": False, "error": "安装包缺少内置测试音频"}
             if isinstance(exc, (TimeoutError, requests.Timeout)):
@@ -690,15 +653,13 @@ class AuraSidecar:
         """Send a minimal independent request to verify LLM connectivity."""
         settings = self.service.settings
         is_deepseek = settings.llm_provider == "deepseek" or (settings.llm_provider != "custom" and is_deepseek_endpoint(settings.llm_base_url))
-        is_custom = not is_deepseek and settings.llm_provider != "doubao"
-        api_key = settings.deepseek_api_key if is_deepseek else settings.ark_api_key if settings.llm_provider == "doubao" else settings.custom_api_key
+        is_custom = not is_deepseek
+        api_key = settings.deepseek_api_key if is_deepseek else settings.custom_api_key
         base_url = (settings.llm_base_url or "").strip()
         model = (settings.llm_model or "").strip()
 
         if not base_url:
             return {"ok": False, "error": "llm.notConfigured"}
-        if settings.llm_provider == "doubao" and not api_key:
-            return {"ok": False, "error": "请先填写火山方舟 API Key"}
         if is_deepseek and not api_key:
             return {"ok": False, "error": "llm.notConfigured"}
         if is_custom and not api_key and not (base_url and model):
@@ -747,8 +708,16 @@ class AuraSidecar:
             )
             try:
                 provider = self.service.transcriber
-                if isinstance(provider, DoubaoTranscriber):
-                    self.recording_stream = provider.open_stream()
+                app = foreground_app()
+                now = time.monotonic()
+                self.recent_dictations = [row for row in self.recent_dictations if now - row[0] <= 3600] if self.service.settings.save_history else []
+                history = [row[2] for row in self.recent_dictations if app and row[1] == app][-3:]
+                context = f"应用：{app}" if app else ""
+                if history:
+                    context += "\n历史输入：\n" + "\n".join(history)[-330:]
+                self.recording_context = (app, context)
+                if isinstance(provider, QwenTranscriber):
+                    self.recording_stream = provider.open_stream(context)
                     self.recorder.audio_callback = self.recording_stream.feed
                 self.recorder.start()
             except Exception:
@@ -769,8 +738,6 @@ class AuraSidecar:
                     return {"text": ""}
                 if self.recording_stream:
                     return {"text": self.recording_stream.text, "snapshot": True}
-                if self.service.settings.stt_provider == "custom-asr":
-                    return {"text": ""}
                 audio = recorder.preview_chunk()
             if not audio or not any(audio):
                 return {"text": ""}
@@ -791,6 +758,7 @@ class AuraSidecar:
             self.recorder = None
             stream, self.recording_stream = self.recording_stream, None
             self.latest_status = "正在转录"
+            app, context = self.recording_context
             self.logs.info("audio", "Recording stopped")
 
         try:
@@ -802,7 +770,7 @@ class AuraSidecar:
         job = self._create_job(result)
         thread = threading.Thread(
             target=self._process_recording_job,
-            args=(job["id"], result.wav_path, dictation, selected, language, stream),
+            args=(job["id"], result.wav_path, dictation, selected, language, stream, app, context),
             daemon=True,
         )
         thread.start()
@@ -838,7 +806,7 @@ class AuraSidecar:
     def job_status(self, job_id: str) -> JsonDict:
         return {"job": self.jobs.get(job_id), "state": self.state()}
 
-    def _process_recording_job(self, job_id: str, wav_path: Path, dictation: bool = False, selected: str = "", language: str = "", stream: DoubaoStream | None = None) -> None:
+    def _process_recording_job(self, job_id: str, wav_path: Path, dictation: bool = False, selected: str = "", language: str = "", stream: QwenStream | None = None, app: str = "", context: str = "") -> None:
         try:
             transcript = (stream.finish() if stream else self.service.transcribe(wav_path, on_status=self.set_status)).strip()
             if not transcript:
@@ -855,10 +823,13 @@ class AuraSidecar:
                 return
             if dictation:
                 self._update_job(job_id, transcript=transcript, phase="compiling")
-                output = (self.service.translate_dictation(transcript, language) if language
-                          else self.service.compose_dictation(transcript, selected))
+                output = (self.service.translate_dictation(transcript, language, context) if language
+                          else self.service.compose_dictation(transcript, selected, context))
                 with self._lock:
                     if self.service.settings.save_history:
+                        if app:
+                            self.recent_dictations.append((time.monotonic(), app, output[-300:]))
+                            self.recent_dictations = self.recent_dictations[-128:]
                         session = self.service.current_session
                         session.add_turn(
                             raw_transcript=transcript, compiled_text=output,
@@ -1051,6 +1022,7 @@ class AuraSidecar:
 
     def clear_history(self) -> JsonDict:
         with self._lock:
+            self.recent_dictations.clear()
             self.service.history.clear()
             self.service.current_session.turns.clear()
             self.latest_status = "历史已清空"
@@ -1096,6 +1068,7 @@ def build_handler(
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             origin = self.headers.get("Origin", "")
             if origin in ALLOWED_WEBVIEW_ORIGINS:
                 self.send_header("Access-Control-Allow-Origin", origin)
@@ -1179,6 +1152,7 @@ def build_handler(
                     "/api/settings/general": app.save_general_settings,
                     "/api/settings/speech": app.save_speech_settings,
                     "/api/settings/llm": app.save_llm_settings,
+                    "/api/settings/reveal-key": app.reveal_api_key,
                     "/api/settings/clear_all_data": app.clear_all_data,
                     "/api/compile": app.compile_text,
                     "/api/turn/update": app.update_latest_turn,

@@ -16,8 +16,7 @@ from .voice_options import upgrade_default_skills
 LOCAL_CONFIG_NAME = "config.local.json"
 LOCAL_DATA_DIR_NAME = ".aura-local"
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-DEEPSEEK_MODELS = {"deepseek-v4-flash", "deepseek-v4-pro"}
-SUPPORTED_STT_PROVIDERS = {"custom-asr", "doubao-asr", "deepseek-asr", "sensevoice-small", "whisper-large-v3"}
+DEEPSEEK_MODELS = {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"}
 SUPPORTED_UI_THEMES = {"morning", "night"}
 SUPPORTED_UI_LANGUAGES = {"zh-CN", "zh-TW", "en", "ja"}
 
@@ -138,18 +137,11 @@ class SettingsStore:
 
         # Environment variables are useful for packaged deployments and keep
         # provider credentials out of source files.
-        for env_name, field in (("ARK_API_KEY", "ark_api_key"), ("ARK_BASE_URL", "llm_base_url"),
-                                ("ARK_MODEL", "llm_model"), ("ASR_API_KEY", "asr_api_key"),
-                                ("ASR_WS_URL", "asr_ws_url"), ("ASR_RESOURCE_ID", "asr_resource_id")):
-            if os.environ.get(env_name) and not data.get(field):
-                data[field] = os.environ[env_name]
-        if os.environ.get("ARK_API_KEY") and "llm_provider" not in data:
-            data["llm_provider"] = "doubao"
-            data.setdefault("llm_base_url", "https://ark.cn-beijing.volces.com/api/v3")
-            data.setdefault("llm_model", "doubao-seed-2-0-mini-260428")
-        if os.environ.get("ASR_API_KEY") and "stt_provider" not in data:
-            data["stt_provider"] = "doubao-asr"
-
+        if os.environ.get("DASHSCOPE_API_KEY") and not data.get("qwen_api_key"):
+            data["qwen_api_key"] = os.environ["DASHSCOPE_API_KEY"]
+        if data.get("llm_provider") == "doubao":
+            data.update(llm_provider="deepseek", llm_base_url=DEEPSEEK_BASE_URL,
+                        llm_model="deepseek-flash", llm_thinking_enabled=False)
         # Consolidate legacy built-in provider choices into the single DeepSeek default.
         # Non-DeepSeek endpoints remain available through the custom compatible interface.
         configured_base_url = str(data.get("llm_base_url") or "")
@@ -189,8 +181,7 @@ class SettingsStore:
             settings.model_cache_dir = self.root_dir / "models"
         elif settings.model_cache_dir is None or settings.model_cache_dir.name == "huggingface":
             settings.model_cache_dir = self.root_dir / "models"
-        if settings.stt_provider not in SUPPORTED_STT_PROVIDERS:
-            settings.stt_provider = "sensevoice-small"
+        settings.stt_provider = "qwen-message"
         if settings.ui_theme not in SUPPORTED_UI_THEMES:
             settings.ui_theme = "morning"
         if settings.ui_language not in SUPPORTED_UI_LANGUAGES:

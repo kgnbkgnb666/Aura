@@ -32,20 +32,46 @@ mod desktop_input {
     use windows_sys::Win32::{
         Foundation::{LPARAM, LRESULT, WPARAM},
         UI::{
-
+            Input::KeyboardAndMouse::GetAsyncKeyState,
             WindowsAndMessaging::{CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP},
         },
     };
 
     static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+    fn key_is_down(key: u32) -> bool {
+        let vk = match key {
+            0x1001 => 1,
+            0x1002 => 2,
+            0x1003 => 4,
+            _ => key,
+        };
+        unsafe { GetAsyncKeyState(vk as i32) < 0 }
+    }
+
+    fn dispatch(action: Option<&'static str>) {
+        if let (Some(app), Some(action)) = (APP.get(), action) {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let state = handle.state::<OverlayShortcutState>();
+                let mut overlay = state.0.lock().unwrap();
+                if overlay.ready {
+                    let _ = handle.emit_to("recording-bar", action, ());
+                } else {
+                    overlay.pending.get_or_insert(action);
+                }
+            });
+        }
+    }
+
     unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code < 0 { return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam); }
         let event = &*(lparam as *const KBDLLHOOKSTRUCT);
         let down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
         let up = wparam == WM_KEYUP as usize || wparam == WM_SYSKEYUP as usize;
         if down || up {
-            let (swallow, action) = shortcuts::handle(event.vkCode, down);
-            if let (Some(app), Some(action)) = (APP.get(), action) { let _ = app.emit(action, ()); }
+            let (swallow, action) = shortcuts::handle(event.vkCode, down, key_is_down);
+            dispatch(action);
             if swallow { return 1; }
         }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
@@ -59,8 +85,8 @@ mod desktop_input {
             WM_MBUTTONDOWN => (0x1003, true), WM_MBUTTONUP => (0x1003, false),
             _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
         };
-        let (swallow, action) = shortcuts::handle(key, down);
-        if let (Some(app), Some(action)) = (APP.get(), action) { let _ = app.emit(action, ()); }
+        let (swallow, action) = shortcuts::handle(key, down, key_is_down);
+        dispatch(action);
         if swallow { return 1; }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
@@ -69,9 +95,10 @@ mod desktop_input {
         let _ = APP.set(app);
         std::thread::spawn(|| unsafe {
             let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
-            if hook.is_null() { return; }
             let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), std::ptr::null_mut(), 0);
-            if mouse_hook.is_null() { return; }
+            if hook.is_null() { eprintln!("Aura: keyboard shortcut hook failed: {}", std::io::Error::last_os_error()); }
+            if mouse_hook.is_null() { eprintln!("Aura: mouse shortcut hook failed"); }
+            if hook.is_null() && mouse_hook.is_null() { return; }
             let mut message: MSG = std::mem::zeroed();
             while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {}
         });
@@ -561,7 +588,7 @@ async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<b
     if visible {
         bar.set_size(tauri::LogicalSize::new(bar_width, if translating.unwrap_or(false){76.0}else{40.0})).map_err(|e|e.to_string())?;
         #[cfg(target_os = "windows")]
-        position(initial_point)?;
+        let _ = position(initial_point);
     }
     #[cfg(target_os = "windows")]
     unsafe {
@@ -569,7 +596,7 @@ async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<b
         ShowWindow(bar.hwnd().map_err(|e| e.to_string())?.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
         let (point, selected) = if visible { input_target::remember(editing.unwrap_or(false)) } else { (None, None) };
         if visible && point != initial_point {
-            position(point)?;
+            let _ = position(point);
         }
         Ok(selected)
     }
@@ -609,8 +636,29 @@ async fn insert_text(text: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn set_shortcut_capture(active: bool) {
-    shortcuts::set_capture(active);
+fn set_shortcut_capture(window: tauri::WebviewWindow, active: bool) {
+    shortcuts::set_capture(active && window.is_focused().unwrap_or(false));
+}
+
+#[derive(Default)]
+struct OverlayShortcuts {
+    ready: bool,
+    pending: Option<&'static str>,
+}
+
+#[derive(Default)]
+struct OverlayShortcutState(std::sync::Mutex<OverlayShortcuts>);
+
+#[tauri::command]
+fn overlay_shortcuts_ready(window: tauri::WebviewWindow, state: tauri::State<'_, OverlayShortcutState>) {
+    if window.label() != "recording-bar" {
+        return;
+    }
+    let mut overlay = state.0.lock().unwrap();
+    overlay.ready = true;
+    if let Some(action) = overlay.pending.take() {
+        let _ = window.emit(action, ());
+    }
 }
 
 #[tauri::command]
@@ -619,6 +667,13 @@ async fn undo_edit() -> Result<bool, String> {
     return input_target::undo_edit();
     #[cfg(not(target_os = "windows"))]
     Ok(false)
+}
+
+#[tauri::command]
+async fn export_dictionary(app: tauri::AppHandle, words: Vec<String>) -> Result<(), String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(file) = app.dialog().file().add_filter("TXT", &["txt"]).set_file_name("aura-dictionary.txt").blocking_save_file() else {return Ok(());};
+    std::fs::write(file.into_path().map_err(|e| e.to_string())?, words.join("\r\n")).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -678,6 +733,7 @@ fn main() {
             Some(vec!["--minimized"]),
         ))
         .manage(SidecarState::default())
+        .manage(OverlayShortcutState::default())
         .invoke_handler(tauri::generate_handler![
             shortcuts::configure_shortcuts,
             ensure_sidecar,
@@ -688,10 +744,12 @@ fn main() {
             set_bar_visible,
             inline_preview,
             undo_edit,
+            export_dictionary,
             export_rewrite_skills,
             copy_text,
-            insert_text
-            ,set_shortcut_capture
+            insert_text,
+            set_shortcut_capture,
+            overlay_shortcuts_ready
         ])
         .setup(move |app| {
             desktop_input::install(app.handle().clone());
@@ -781,9 +839,11 @@ fn main() {
         .on_window_event(|window, event| {
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
+                    if window.label() == "main" { shortcuts::set_capture(false); }
                     let _ = window.hide();
                     api.prevent_close();
                 }
+                WindowEvent::Focused(false) if window.label() == "main" => shortcuts::set_capture(false),
                 WindowEvent::Destroyed => {
                     // Clean up sidecar when window is actually destroyed (app exit)
                     if let Some(app) = window.app_handle().try_state::<SidecarState>() {

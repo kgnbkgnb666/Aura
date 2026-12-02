@@ -490,3 +490,30 @@ select {
   .services .pref-row { display: grid; gap: 6px; }
   .services .pref-control { width: 100%; max-width: none; }
 }
+
+.api-key-input { position: relative; width: 100%; }
+.preferences .api-key-input input { padding-right: 38px; }
+.preferences .api-key-input button {
+  position: absolute;
+  inset-block: 3px;
+  right: 3px;
+  width: 30px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.provider-select .deepseek-logo { border-radius: 0; object-fit: contain; }
+
+.dictionary-list .pref-row { padding-inline-start: 10px; }
+
+[data-transient="true"] {
+  animation: preferences-feedback-fade 600ms ease-in-out 3.4s both;
+}
+@keyframes preferences-feedback-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-transient="true"] { animation: none; }
+}

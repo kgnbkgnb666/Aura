@@ -122,6 +122,11 @@ export function RecordingBar() {
   useEffect(() => {
     void ensureSidecar()
       .then(refresh)
+      .then(({ settings }) => {
+        if (settings.voice_shortcuts) {
+          return invoke("configure_shortcuts", { shortcuts: settings.voice_shortcuts });
+        }
+      })
       .catch((error) => {
         setPhase("error");
         setMessage(String(error));
@@ -146,12 +151,12 @@ export function RecordingBar() {
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== "recording" || !recordId || state?.settings.stt_provider === "custom-asr") return;
+    if (phase !== "recording" || !recordId) return;
     const controller = new AbortController();
     const current = session.current;
     let timer = 0;
     let accumulated = "";
-    const streaming = state?.settings.stt_provider === "doubao-asr";
+    const streaming = state?.settings.stt_provider === "qwen-message";
     async function fetchChunk() {
       try {
         const { text, snapshot } = await api.previewRecording(
@@ -360,19 +365,28 @@ export function RecordingBar() {
     [finish, start],
   );
 
+  const toggleRef = useRef(toggle);
+  useEffect(() => {
+    toggleRef.current = toggle;
+  }, [toggle]);
+
   useEffect(() => {
     let disposed = false;
     const disposers: Array<() => void> = [];
     const keep = (fn: () => void) => (disposed ? fn() : disposers.push(fn));
-    void listen("aura://record-toggle", () => void toggle()).then(keep);
-    void listen("aura://record-translate", () => void toggle("translate")).then(
-      keep,
-    );
+    void Promise.all([
+      listen("aura://record-toggle", () => void toggleRef.current()).then(keep),
+      listen("aura://record-translate", () => void toggleRef.current("translate")).then(keep),
+    ]).then(() => {
+      if (!disposed) return invoke("overlay_shortcuts_ready");
+    }).catch((error) => {
+      if (!disposed) console.error("Aura shortcut listener setup failed", error);
+    });
     return () => {
       disposed = true;
       disposers.forEach((fn) => fn());
     };
-  }, [finish, start, toggle]);
+  }, []);
 
   const copyPending = async () => {
     try {
@@ -409,18 +423,9 @@ export function RecordingBar() {
       {mode === "translate" && (
         <div className="translation-strip">
           <span>文 A</span>{l("翻译为")}{" "}
-          <select
-            aria-label={l("本次目标语言")}
-            disabled={phase !== "recording"}
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-          >
-            {languageNames(locale).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
+          <strong className="translation-target">
+            {languageNames(locale).find(([id]) => id === language)?.[1] ?? language}
+          </strong>
         </div>
       )}
       <main className={`recording-float ${phase}`}>

@@ -155,7 +155,6 @@ export function VoicePreferences({
         {(["bar", "input"] as const).map((mode) => (
           <button
             type="button"
-            disabled={settings.stt_provider === "custom-asr"}
             role="radio"
             aria-checked={(settings.preview_mode ?? "bar") === mode}
             key={mode}
@@ -171,7 +170,6 @@ export function VoicePreferences({
           </button>
         ))}
       </div>
-      {settings.stt_provider === "custom-asr" && <p className="preview-footnote">{l("录音结束后转写。支持 OpenAI 兼容的音频转录接口。")}</p>}
     </>
   );
 }

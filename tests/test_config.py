@@ -26,8 +26,8 @@ def test_new_local_config_defaults_to_standard_and_ignores_provider_api_key_env(
 
     assert settings.mode_id == "coding_agent"
     assert settings.deepseek_api_key == ""
-    assert settings.llm_provider == "doubao"
-    assert settings.llm_model == "doubao-seed-2-0-mini-260428"
+    assert settings.llm_provider == "deepseek"
+    assert settings.llm_model == "deepseek-flash"
     assert settings.llm_thinking_enabled is False
     assert settings.history_path == tmp_path / ".aura-local" / "history.sqlite"
     assert store.path.exists()
@@ -182,7 +182,7 @@ def test_legacy_professional_mode_is_mapped_to_unified_standard(tmp_path):
     assert settings.mode_id == "coding_agent"
 
 
-def test_stt_provider_and_theme_are_persisted(tmp_path):
+def test_legacy_stt_provider_migrates_and_theme_is_persisted(tmp_path):
     store = local_store(tmp_path / "config.local.json")
     settings = store.load()
     settings.stt_provider = "whisper-large-v3"
@@ -192,7 +192,7 @@ def test_stt_provider_and_theme_are_persisted(tmp_path):
     store.save(settings)
     restored = store.load()
 
-    assert restored.stt_provider == "whisper-large-v3"
+    assert restored.stt_provider == "qwen-message"
     assert restored.ui_theme == "night"
     assert restored.ui_language == "zh-TW"
 

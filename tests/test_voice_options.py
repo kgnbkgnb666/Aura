@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from aura.recorder import AudioRecorder
-from aura.providers.stt.doubao import DoubaoTranscriber
+from aura.providers.stt.qwen import QwenStream, QwenTranscriber
 from aura.voice_options import DEFAULT_KEYS, default_skills, import_skills, validate_keys, validate_skills
 from aura.config import SettingsStore
 from aura.sidecar import AuraSidecar
@@ -71,10 +71,10 @@ def test_only_matching_enabled_skill_reaches_rewrite(tmp_path, monkeypatch):
     assert len(calls) == 1 and "英语" in calls[0][0]["content"]
 
 
-def test_doubao_recording_uses_one_stream_for_preview_and_final(tmp_path, monkeypatch):
+def test_qwen_recording_uses_one_stream_for_preview_and_final(tmp_path, monkeypatch):
     app = AuraSidecar(settings_store=SettingsStore(tmp_path / "config.local.json"))
     app.service.settings.save_history = False
-    provider = DoubaoTranscriber(app.service.settings)
+    provider = QwenTranscriber(app.service.settings)
     app.service.transcriber = provider
     events = []
     stream = SimpleNamespace(
@@ -83,7 +83,7 @@ def test_doubao_recording_uses_one_stream_for_preview_and_final(tmp_path, monkey
         finish=lambda: "完整结果",
         cancel=lambda: events.append("cancel"),
     )
-    monkeypatch.setattr(provider, "open_stream", lambda: stream)
+    monkeypatch.setattr(provider, "open_stream", lambda context: stream)
     monkeypatch.setattr(AudioRecorder, "start", lambda recorder: recorder.audio_callback(b"pcm"))
     monkeypatch.setattr(AudioRecorder, "cancel", lambda recorder: None)
     wav_path = tmp_path / "example.wav"
@@ -91,13 +91,38 @@ def test_doubao_recording_uses_one_stream_for_preview_and_final(tmp_path, monkey
         wav_path=wav_path, duration_seconds=1, average_volume=10, max_volume=100,
     ))
     monkeypatch.setattr(app.service, "transcribe", lambda *args, **kwargs: pytest.fail("Unexpected second upload"))
-    monkeypatch.setattr(app.service, "compose_dictation", lambda spoken, selected: spoken)
+    def polish(transcript, selected, context):
+        assert transcript == "完整结果"
+        assert not selected
+        return "润色结果"
+    monkeypatch.setattr(app.service, "compose_dictation", polish)
     started = app.start_recording()
     assert app.preview_recording(started) == {"text": "预览", "snapshot": True}
     import aura.sidecar
     monkeypatch.setattr(aura.sidecar.threading, "Thread", lambda *, target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
     stopped = app.stop_recording(dictation=True)
-    assert app.jobs.get(stopped["job"]["id"])["compiled"] == "完整结果"
+    assert app.jobs.get(stopped["job"]["id"])["compiled"] == "润色结果"
     app.start_recording()
     app.cancel_recording()
     assert events == [b"pcm", b"pcm", "cancel"]
+
+def test_qwen_intermediates_replace_previous_text_and_never_enter_final():
+    stream = object.__new__(QwenStream)
+    stream.segments = {}
+    stream.final_ids = set()
+
+    def sentence(index, text, final=None):
+        result = {"sentence_id": index, "text": text, "end_time": 10}
+        if final is not None:
+            result["sentence_end"] = final
+        return stream._parse(json.dumps({
+            "header": {"event": "result-generated"},
+            "payload": {"output": {"sentence": result}},
+        }))
+
+    assert sentence(1, "旧字幕", False) == ("旧字幕", False)
+    assert sentence(1, "修订字幕", False) == ("修订字幕", False)
+    assert sentence(1, "最终句。", True) == ("最终句。", False)
+    assert sentence(1, "过期字幕", False) == ("最终句。", False)
+    assert sentence(2, "未确认") == ("最终句。未确认", False)
+    assert stream._parse('{"header":{"event":"task-finished"}}') == ("最终句。", True)

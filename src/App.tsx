@@ -21,6 +21,10 @@ import { useTranslation } from "react-i18next";
 import {
   AudioLines,
   BookOpen,
+  Download,
+  Eye,
+  EyeOff,
+  Upload,
   Check,
   ChevronRight,
   Copy,
@@ -52,7 +56,7 @@ import {
 } from "./api";
 import { setUiLanguage, UI_LANGUAGES, type UiLanguage } from "./i18n";
 import "./preferences.css";
-import doubaoLogo from "./assets/doubao.png";
+import deepseekLogo from "./assets/deepseek-logo.svg";
 
 const labels = {
   autoLaunchMismatch: [
@@ -120,10 +124,10 @@ const labels = {
     "入力音量が低いです",
   ],
   dictionaryHint: [
-    "添加人名、项目名和常用术语，帮助文字模型在整理听写时写对它们。",
-    "新增人名、專案名稱和術語，協助模型正確書寫。",
-    "Add names and terms to guide spelling when your text model edits a transcript.",
-    "名前や専門用語を登録し、文章を整える際の表記に使用します。",
+    "添加人名、项目名和术语，帮助语音识别采用正确拼写。",
+    "新增人名、專案名稱和術語，協助語音辨識採用正確拼寫。",
+    "Add names and terms to guide spelling during speech recognition.",
+    "名前や専門用語を登録し、音声認識で正しい表記を優先します。",
   ],
   word: [
     "输入一个词，例如 WebView2",
@@ -272,8 +276,15 @@ export default function App() {
   const [version, setVersion] = useState("");
   const [autoLaunchEnabled, setAutoLaunchEnabled] = useState<boolean | null>(null);
   const [updateCheck, setUpdateCheck] = useState<{
-    message: string; update?: Update; pending?: boolean; progress?: number;
+    message: string; update?: Update; pending?: boolean; progress?: number; transient?: boolean;
   }>();
+  useEffect(() => {
+    if (!updateCheck?.transient) return;
+    const timer = window.setTimeout(() => {
+      setUpdateCheck(current => current === updateCheck ? undefined : current);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [updateCheck]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [mic, setMic] = useState("");
@@ -322,6 +333,7 @@ export default function App() {
       setMicBusy(false);
     }
   }
+  const dictionaryFile = useRef<HTMLInputElement>(null);
   const [word, setWord] = useState("");
   const [refreshId, setRefreshId] = useState(0);
   const generation = useRef(0);
@@ -349,7 +361,7 @@ export default function App() {
       const update = await check({ timeout: 15_000 });
       setUpdateCheck(update
         ? { message: "", update }
-        : quiet ? undefined : { message: t("general.latest") });
+        : quiet ? undefined : { message: t("general.latest"), transient: true });
     } catch {
       if (!quiet) setUpdateCheck({ message: t("general.updateError") });
     } finally {
@@ -509,7 +521,7 @@ export default function App() {
           </button>
         </footer>
         {updateCheck && (
-          <div className="pref-update-result" aria-live="polite">
+          <div className="pref-update-result" data-transient={updateCheck.transient} aria-live="polite">
             <span>{updateCheck.message || (updateCheck.update && t("general.available", {version: updateCheck.update.version}))}</span>
             {updateCheck.progress !== undefined && (
               <progress max={100} value={updateCheck.progress} aria-label={w("downloadingUpdate")} />
@@ -683,6 +695,24 @@ export default function App() {
             )}
             {page === "dictionary" && (
               <>
+                <div className="skill-tools">
+                  <button type="button" onClick={() => dictionaryFile.current?.click()}>
+                    <Upload size={14} />
+                    {localText("导入")} TXT
+                  </button>
+                  <button type="button" disabled={!words.length} onClick={() => void run(() => invoke("export_dictionary", {words}))}>
+                    <Download size={14} />
+                    {localText("导出")} TXT
+                  </button>
+                  <input ref={dictionaryFile} hidden type="file" accept=".txt,text/plain" onChange={e => {
+                    const file = e.target.files?.[0]; e.target.value = "";
+                    if (file) void run(async () => {
+                      if (file.size > 1024 * 1024) throw Error("TXT ≤ 1 MB");
+                      const terms = (await file.text()).split(/\r\n|\n|\r/).map(v => v.trim()).filter(Boolean);
+                      await general({vocabulary: Array.from(new Set([...words, ...terms]))});
+                    });
+                  }} />
+                </div>
                 <form
                   className="pref-add"
                   onSubmit={(e) => {
@@ -714,7 +744,7 @@ export default function App() {
                     {t("common.add")}
                   </button>
                 </form>
-                <div className="pref-list">
+                <div className="pref-list dictionary-list">
                   {words.length === 0 ? (
                     <div className="pref-empty">
                       <BookOpen />
@@ -769,6 +799,63 @@ export default function App() {
 }
 
 type Run = (action: () => Promise<void>) => Promise<void>;
+type ApiKeyField = "qwen_api_key" | "deepseek_api_key" | "custom_api_key";
+
+function ApiKeyInput({ field, label, value, onChange, onError }: {
+  field: ApiKeyField;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onError: (error: unknown) => void;
+}) {
+  const [visible, setVisible] = useState(false);
+  const [revealed, setRevealed] = useState("");
+  const [loading, setLoading] = useState(false);
+  const request = useRef<AbortController>();
+  const stored = value === "********";
+  useEffect(() => {
+    return () => request.current?.abort();
+  }, []);
+
+  async function toggle() {
+    if (visible) {
+      setVisible(false);
+      setRevealed("");
+      return;
+    }
+    if (stored) {
+      const controller = new AbortController();
+      request.current = controller;
+      setLoading(true);
+      try {
+        const result = await api.revealApiKey(field, controller.signal);
+        if (controller.signal.aborted) return;
+        setRevealed(result.value);
+      } catch (error) {
+        if (!controller.signal.aborted) onError(error);
+        return;
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    setVisible(true);
+  }
+
+  const action = localText(visible ? "隐藏密钥" : "显示密钥");
+  return (
+    <div className="api-key-input">
+      <input type={visible ? "text" : "password"} aria-label={label}
+        autoComplete="off" spellCheck={false} readOnly={loading}
+        value={visible && stored ? revealed : value} onFocus={e => e.target.select()}
+        onChange={e => onChange(e.target.value)} />
+      <button type="button" disabled={loading || !value} aria-label={action}
+        aria-pressed={visible} title={action} onClick={() => void toggle()}>
+        {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+      </button>
+    </div>
+  );
+}
+
 function Services({
   w,
   s,
@@ -781,55 +868,54 @@ function Services({
   update: (v: AppState) => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(() => s.llm_provider === "deepseek"
-    ? { ...s, custom_api_key: s.deepseek_api_key } : s);
-  const [status, setStatus] = useState("");
+  const [draft, setDraft] = useState(s);
+  const [keyRevision, setKeyRevision] = useState(0);
+  const [feedback, setFeedback] = useState({ text: "", transient: false });
+  const setStatus = (text: string, transient = false) => setFeedback({ text, transient });
+  useEffect(() => {
+    if (!feedback.transient) return;
+    const timer = window.setTimeout(() => setFeedback(current =>
+      current === feedback ? { text: "", transient: false } : current), 4000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   const l = (key: string) => localText(key, s.ui_language);
   const notice = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (status) notice.current?.scrollIntoView({ block: "nearest" }); }, [status]);
-  const [customSpeech, setCustomSpeech] = useState(s.stt_provider === "custom-asr");
-  const [asrUrl, setAsrUrl] = useState(s.custom_asr_url || "");
-  const [asrModel, setAsrModel] = useState(s.custom_asr_model || "whisper-1");
-  const [speechKey, setSpeechKey] = useState(s.custom_asr_key || "");
-  const [asrKey, setAsrKey] = useState(s.asr_api_key || "");
-  const arkUrl = "https://ark.cn-beijing.volces.com/api/v3";
-  const arkModel = "doubao-seed-2-0-mini-260428";
-  const [custom, setCustom] = useState(s.llm_provider !== "doubao");
-  const savedCustomUrl = s.llm_provider === "doubao" ? s.custom_base_url : s.llm_base_url;
+  useEffect(() => { if (feedback.text) notice.current?.scrollIntoView({ block: "nearest" }); }, [feedback]);
+  const [textProvider, setTextProvider] = useState(s.llm_provider === "deepseek" ? "deepseek" : "custom");
+  const custom = textProvider === "custom";
+  const deepseek = textProvider === "deepseek";
+  const savedCustomUrl = custom ? s.llm_base_url : s.custom_base_url;
   const [customUrl, setCustomUrl] = useState(savedCustomUrl || "");
   const [customModel, setCustomModel] = useState((custom ? s.llm_model : s.custom_model) || "");
-  const [doubaoModel, setDoubaoModel] = useState(custom ? arkModel : s.llm_model);
-  const keyField = custom ? "custom_api_key" : "ark_api_key";
+  const keyField = deepseek ? "deepseek_api_key" : "custom_api_key";
   const keyLabel = "API Key";
   const field = (key: keyof Settings, value: string) => {
     setStatus("");
     setDraft((v) => ({ ...v, [key]: value }));
   };
   async function save(test: boolean) {
-    for (const url of [customSpeech ? asrUrl : null, custom ? customUrl : null]) {
+    for (const url of [custom ? customUrl : null]) {
       if (url === null) continue;
       try {
         const parsed = new URL(url);
         if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw Error();
       } catch { setStatus(l("请填写服务商的有效 URL")); return; }
     }
-    if (!(custom ? customModel : doubaoModel).trim() || (customSpeech && !asrModel.trim())) {
+    if (custom && !customModel.trim()) {
       setStatus(l("请填写模型名称")); return;
     }
     setStatus(test ? w("testing") : "");
     const next = await api.saveLlm({
       [keyField]: draft[keyField] || "",
-      asr_api_key: asrKey.trim(),
-      stt_provider: customSpeech ? "custom-asr" : "doubao-asr",
-      ...(customSpeech ? {custom_asr_url: asrUrl.trim(), custom_asr_model: asrModel.trim(), custom_asr_key: speechKey.trim()} : {}),
-      llm_provider: custom ? "custom" : "doubao",
-      llm_base_url: custom ? customUrl.trim() : arkUrl,
-      llm_model: (custom ? customModel : doubaoModel).trim(),
+      qwen_api_key: draft.qwen_api_key,
+      llm_provider: textProvider,
+      ...(deepseek ? {llm_thinking_enabled: false} : {}),
+      llm_base_url: deepseek ? "https://api.deepseek.com" : customUrl.trim(),
+      llm_model: deepseek ? "deepseek-flash" : customModel.trim(),
     });
     update(next.state);
     setDraft(next.state.settings);
-    setSpeechKey(next.state.settings.custom_asr_key);
-    setAsrKey(next.state.settings.asr_api_key || "");
+    setKeyRevision(value => value + 1);
     if (test) {
       const result = await api.testLlm();
       const summary = (r: {ok: boolean; error?: string}) => {
@@ -840,56 +926,48 @@ function Services({
         if (/超时|timeout/i.test(error)) return l("连接超时");
         return l("连接失败");
       };
-      setStatus(`${l("语音")} · ${summary(result.asr)}　 ${l("文字")} · ${summary(result.llm)}`);
+      setStatus(`${l("语音")} · ${summary(result.asr)}　 ${l("文字")} · ${summary(result.llm)}`, true);
     } else setStatus(w("saved"));
-  }
-  function providerPicker(selected: boolean, choose: (value: boolean) => void, label: string) {
-    return <div className="provider-select">
-      {!selected && <img src={doubaoLogo} alt="" />}
-      <select aria-label={label} value={selected ? "custom" : "doubao"} onChange={e => {choose(e.target.value === "custom"); setStatus("");}}>
-        <option value="doubao">{l("豆包")}</option><option value="custom">{l("自定义")}</option>
-      </select>
-    </div>;
   }
   async function submit(test: boolean) {
     try { await save(test); }
-    catch (e) { setStatus(test ? l("连接失败") : message(e)); }
+    catch (e) { setStatus(test ? l("连接失败") : message(e), test); }
   }
   return (
     <div className="services" onChangeCapture={() => setStatus("")}>
-      {status && <div ref={notice} className="pref-alert" role="status">{status}</div>}
+      {feedback.text && <div ref={notice} className="pref-alert" data-transient={feedback.transient} role="status">{feedback.text}</div>}
       <Section title={w("recognition")} icon={<Mic size={16} />}>
-        <Row title={w("provider")}>{providerPicker(customSpeech, setCustomSpeech, w("recognition"))}</Row>
-        {customSpeech && <Row title="Base URL" detail={l("录音结束后转写。支持 OpenAI 兼容的音频转录接口。")}>
-          <input aria-label="ASR Base URL" placeholder={l("服务商提供的 Base URL")} value={asrUrl} onChange={e => {setAsrUrl(e.target.value); setSpeechKey("");}} />
-        </Row>}
-        <Row title={t("speech.model")}>{customSpeech
-          ? <input aria-label="ASR model" value={asrModel} onChange={e => setAsrModel(e.target.value)} />
-          : <span className="model-fixed">{l("豆包")} ASR 2.0</span>}</Row>
-        <Row title="API Key"><input type="password" aria-label="ASR API Key" autoComplete="off"
-          value={customSpeech ? speechKey : asrKey} onFocus={e => e.target.select()} onChange={e => (customSpeech ? setSpeechKey : setAsrKey)(e.target.value)} /></Row>
+        <Row title={t("speech.model")} detail={localText("实时字幕与转写由千问提供")}>
+          <span className="model-fixed">Qwen-Audio 3.1 ASR Message</span>
+        </Row>
+        <Row title="API Key">
+          <ApiKeyInput key={keyRevision} field="qwen_api_key" label="ASR API Key" value={draft.qwen_api_key || ""}
+            onChange={value => field("qwen_api_key", value)} onError={e => setStatus(message(e))} />
+        </Row>
       </Section>
       <Section title={w("text")} icon={<SlidersHorizontal size={16} />}>
-        <Row title={w("provider")}>{providerPicker(custom, setCustom, w("text"))}</Row>
+        <Row title={w("provider")} detail={localText("用于听写润色、翻译和选区改写")}>
+          <div className="provider-select">
+            {deepseek && <img className="deepseek-logo" src={deepseekLogo} alt="" />}
+            <select aria-label={w("text")} value={textProvider} onChange={e => setTextProvider(e.target.value)}>
+              <option value="deepseek">DeepSeek</option>
+              <option value="custom">{l("自定义")}</option>
+            </select>
+          </div>
+        </Row>
         {custom && <Row title="Base URL" detail={t("llm.customNote")}>
           <input aria-label="Base URL" value={customUrl} placeholder={l("服务商提供的 Base URL")}
             onChange={e => { setCustomUrl(e.target.value); field("custom_api_key", ""); }} />
         </Row>}
         <Row title={t("llm.modelName")}>
           <input aria-label={t("llm.modelName")} placeholder={t("llm.modelPlaceholder")}
-            value={custom ? customModel : doubaoModel}
-            onChange={e => { (custom ? setCustomModel : setDoubaoModel)(e.target.value); setStatus(""); }} />
+            readOnly={deepseek} value={deepseek ? "deepseek-flash" : customModel}
+            onChange={e => { setCustomModel(e.target.value); setStatus(""); }} />
         </Row>
-          <Row key={keyField} title={keyLabel}>
-            <input
-              type="password"
-              aria-label={keyLabel}
-              autoComplete="off"
-              value={draft[keyField] || ""}
-              onFocus={(e) => e.target.select()}
-              onChange={(e) => field(keyField, e.target.value)}
-            />
-          </Row>
+        <Row key={keyField} title={keyLabel}>
+          <ApiKeyInput key={keyRevision} field={keyField} label={keyLabel} value={draft[keyField] || ""}
+            onChange={value => field(keyField, value)} onError={e => setStatus(message(e))} />
+        </Row>
         <div className="pref-actions">
 
           <button onClick={() => void run(() => submit(true))}>

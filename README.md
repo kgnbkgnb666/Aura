@@ -29,13 +29,13 @@ Aura 是 Typeless 和千问输入法语音功能的一种开源替代选择，�
 ### ✨ 日常使用的细节
 
 - **一枚跟手的浮窗。** 听写时，浮窗跟随输入位置所在的屏幕。可以在语音条或输入框附近预览，也能直接取消。
-- **把常用名字听对。** 在个人词典里录入人名、项目名和术语，帮助文字整理保留正确拼写。听写历史可搜索，也可以关闭保存。
+- **把常用名字听对。** 在个人词典里录入人名、项目名和术语，帮助语音识别采用正确拼写。听写历史可搜索，也可以关闭保存。
 - **麦克风一眼就能测。** 在设置里看实时音量波形，确认设备选对了。快捷键也能按自己的习惯调整。
 - **轻量启动。** Windows x64 安装包约 25 MiB，日常驻留托盘，无需下载本地推理模型。
 
-### ⚡ 为什么是豆包
+### 🎙️ 听写与文字整理
 
-我们对比了日常听写和改写的响应速度、收尾等待和使用成本。在参与对比的组合里，**豆包流式 ASR 2.0 + Seed 2.0 Mini** 最符合 Aura 的需求：说话时持续识别，结束后较快拿到结果，调用成本也适合高频短句。默认使用这套组合。文字整理和改写可接入 OpenAI 兼容的聊天模型。语音也可单独选择「自定义」，填写服务商的 Base URL、转录模型 ID 和 API Key。兼容的音频转录接口在结束录音后返回文字，实时字幕使用豆包流式识别。
+默认使用百炼 Qwen-Audio-3.1-ASR-Flash-Message 实时更新字幕，录音结束后由文字模型润色最终转写。文字模型也用于翻译和选区改写。个人词典支持逐行导入、导出 TXT，合规词条随每次识别作为热词发送。开启历史记录后，当前运行期间同一应用最近一小时内的短上下文可随请求发送给云端模型。
 
 ## 🚀 快速上手
 
@@ -48,33 +48,9 @@ Aura 是 Typeless 和千问输入法语音功能的一种开源替代选择，�
 
 ## 🔑 申请两把 API Key
 
-### 火山方舟 LLM Key
+在百炼北京地域创建 API Key，在语音识别区填写千问 API Key。文字提供方选择 DeepSeek，填写 DeepSeek 开放平台的 API Key。两项使用各自的密钥。
 
-1. 注册并登录[火山方舟控制台](https://console.volcengine.com/ark/region:cn-beijing)。
-2. 打开左侧「开通管理」，开通豆包 Seed 2.0 Mini 文本模型。
-3. 打开「API Key 管理」，点击「创建 API Key」。
-4. 填写备注并创建，复制生成的 Key。Key 通常只完整显示一次，请立即保存。
-5. 回到 Aura 的「设置 → 模型服务」，在文字服务中选择「豆包」，粘贴到「API Key」。
-
-方舟接口地址是 `https://ark.cn-beijing.volces.com/api/v3`。Aura 默认使用 `doubao-seed-2-0-mini-260428`。
-
-使用其他文字模型时，选择「自定义接口」，填写 Base URL、模型名称和对应的 API Key，然后点击「测试连接」。
-
-[火山方舟官方快速入门](https://console.volcengine.com/ark/region%3Acn-beijing/docs/quick-start-beginner)
-
-### 豆包流式 ASR 2.0 Key
-
-1. 注册并登录[豆包语音控制台](https://console.volcengine.com/speech/app)。
-2. 进入「开通管理」，开通「流式语音识别 2.0」。
-3. 在左侧底部打开「API Key」，点击创建或获取 API Key。
-4. 复制生成的 Key，回到 Aura 的「设置 → 模型服务」。
-5. 粘贴到「豆包 ASR API Key」。两把密钥填好后点击页面底部「保存」。
-
-Aura 使用实时接口 `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async`，资源 ID 为 `volc.seedasr.sauc.duration`。
-
-[豆包语音控制台快速入门](https://docs.volcengine.com/docs/doubao-voice/quick-start-new-console?lang=zh) · [实时语音识别接口](https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-automatic-speech-recognition-websocket?lang=zh)
-
-请妥善保管两个 Key。不要把它们提交到 GitHub 或发给其他人。
+使用其他文字模型时，选择「自定义」，填写服务商的 Base URL、模型名称和 API Key。
 
 ## ⭐ Star 历史
 
