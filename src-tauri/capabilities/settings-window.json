@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings-window",
+  "description": "Allow Aura settings to synchronize the native title bar with its theme.",
+  "windows": ["main"],
+  "permissions": ["core:window:allow-set-theme"]
+}

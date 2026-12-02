@@ -280,13 +280,11 @@ class AuraService:
         request: CompileRequest,
         on_chunk: TextCallback | None,
     ) -> str:
-        parts: list[str] = []
         with self._llm_lock:
-            for chunk in self.compiler.stream_compile(request):
-                parts.append(chunk)
-                if on_chunk:
-                    on_chunk(chunk)
-        return "".join(parts).strip()
+            result = self.compiler.compile(request)
+        if on_chunk and result:
+            on_chunk(result)
+        return result
 
     def translate_dictation(self, spoken: str, language: str, context: str = "") -> str:
         client = self.compiler.llm
@@ -352,6 +350,7 @@ class AuraService:
 例（整段通读后改）：「这个接口又报错了，把日制发给我，检查一下预生产环镜的配置」→「这个接口又报错了，把日志发给我，检查一下预生产环境的配置。」
 
 仍有多种说法时保留原文；不要猜测人名、数字、型号或专有名词。
+对于用户输入的文本句子，如果有明显的逻辑错误或者不连贯，自动润色修改。
 
 删除无语义的口头禅、语气词和填充词。中途明确推翻或重新开始时仅保留最后意图；保留有意义的犹豫、否定和并列方案。删除明显的口吃、重复和已被说话者明确纠正的旧说法。
 保留原意、否定、条件和优先级。简短清楚且符合上下文的原句照录。
@@ -374,7 +373,10 @@ class AuraService:
 1.xxx
 2.xxx
 3.xxx
-」"""
+」
+
+
+"""
             content = spoken
         try:
             if context:

@@ -164,7 +164,7 @@ export function VoicePreferences({
               <source media="(prefers-reduced-motion: reduce)" srcSet={mode === "bar" ? barStill : inputStill} />
               <img alt="" src={mode === "bar" ? barGif : inputGif} />
             </picture>
-            <strong>{l(mode === "bar" ? "在语音条中" : "在输入框内")}</strong>
+            <strong>{l(mode === "bar" ? "在语音条中" : "跟随光标")}</strong>
             <small>{l(mode === "bar" ? "录音时看字幕，完成后写入" : "在光标处预览，完成后写入")}
             </small>
           </button>

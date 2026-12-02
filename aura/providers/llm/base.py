@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable, Protocol
+from typing import Protocol
 
 
 class LLMProvider(Protocol):
@@ -8,11 +8,8 @@ class LLMProvider(Protocol):
     is_configured: bool
     supports_structured_output: bool
 
-    def stream_chat(self, messages: list[dict[str, str]]) -> Iterable[str]:
-        raise NotImplementedError
-
     def chat(self, messages: list[dict[str, str]]) -> str:
-        return "".join(self.stream_chat(messages))
+        raise NotImplementedError
 
 
 class UnsupportedLLMCapabilityError(RuntimeError):

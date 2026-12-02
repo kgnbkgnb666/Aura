@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-from typing import Iterable
 from urllib.parse import urlsplit
 
 import requests
@@ -43,12 +41,12 @@ class OpenAICompatibleClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
-    def _payload(self, messages: list[dict[str, str]], stream: bool) -> dict[str, object]:
+    def _payload(self, messages: list[dict[str, str]]) -> dict[str, object]:
         payload: dict[str, object] = {
             "model": self.model,
             "messages": messages,
             "temperature": self.temperature,
-            "stream": stream,
+            "stream": False,
         }
         if self.thinking_enabled is not None:
             payload["thinking"] = {
@@ -56,40 +54,13 @@ class OpenAICompatibleClient:
             }
         return payload
 
-    def stream_chat(self, messages: list[dict[str, str]]) -> Iterable[str]:
-        if not self.is_configured:
-            raise RuntimeError("LLM provider is not configured. Add an API Key in Aura's LLM settings.")
-
-        response = requests.post(
-            self._url(),
-            headers=self._headers(),
-            json=self._payload(messages, stream=True),
-            timeout=self.timeout_seconds,
-            stream=True,
-        )
-        response.raise_for_status()
-
-        for raw_line in response.iter_lines(decode_unicode=True):
-            if not raw_line:
-                continue
-            if not raw_line.startswith("data:"):
-                continue
-            data = raw_line.removeprefix("data:").strip()
-            if data == "[DONE]":
-                break
-            payload = json.loads(data)
-            delta = payload.get("choices", [{}])[0].get("delta", {})
-            content = delta.get("content")
-            if content:
-                yield content
-
     def chat(self, messages: list[dict[str, str]]) -> str:
         if not self.is_configured:
             raise RuntimeError("LLM provider is not configured. Add an API Key in Aura's LLM settings.")
         response = requests.post(
             self._url(),
             headers=self._headers(),
-            json=self._payload(messages, stream=False),
+            json=self._payload(messages),
             timeout=self.timeout_seconds,
         )
         response.raise_for_status()

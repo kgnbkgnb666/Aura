@@ -111,10 +111,10 @@ const translations: Record<string, string[]> = {
     "In the voice bar",
     "音声バーに表示"
   ],
-  "在输入框内": [
-    "在輸入框內",
-    "At the cursor",
-    "カーソル位置に表示"
+  "跟随光标": [
+    "跟隨游標",
+    "Beside the cursor",
+    "カーソルのそばに表示"
   ],
   "录音时看字幕，完成后写入": [
     "錄音時看字幕，完成後寫入",

@@ -203,11 +203,14 @@ def test_sidecar_job_contract(tmp_path):
     )
     job = app._create_job(result)
     app._update_job(job["id"], transcript="hello", phase="compiling")
-    app._append_job_chunk(job["id"], "compiled")
     payload = app.job_status(job["id"])
     assert payload["job"]["transcript"] == "hello"
-    assert payload["job"]["compiled"] == "compiled"
+    assert payload["job"]["compiled"] == ""
     assert payload["job"]["phase"] == "compiling"
+    app._update_job(job["id"], compiled="compiled", phase="done", done=True)
+    complete = app.job_status(job["id"])["job"]
+    assert complete["compiled"] == "compiled"
+    assert complete["done"]
 
 
 def test_voice_edit_recovers_final_text_across_restart(tmp_path, monkeypatch):

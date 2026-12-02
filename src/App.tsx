@@ -15,6 +15,7 @@ import {
 } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { useTranslation } from "react-i18next";
@@ -434,9 +435,15 @@ export default function App() {
     if (!s) return;
     void setUiLanguage(s.ui_language);
     void setTrayLanguage(s.ui_language).catch(() => undefined);
-    document.documentElement.style.colorScheme =
-      s.ui_theme === "night" ? "dark" : "light";
-  }, [s?.ui_language, s?.ui_theme]);
+  }, [s?.ui_language]);
+  useEffect(() => {
+    if (!s) return;
+    const theme = s.ui_theme === "night" ? "dark" : "light";
+    document.documentElement.style.colorScheme = theme;
+    void getCurrentWindow().setTheme(theme).catch((error) => {
+      console.error("Aura could not set the native window theme", error);
+    });
+  }, [s?.ui_theme]);
 
   const bindings = JSON.stringify(s?.voice_shortcuts ?? defaultKeys);
   useEffect(() => {
@@ -445,6 +452,37 @@ export default function App() {
         shortcuts: JSON.parse(bindings),
       }).catch((e) => setError(message(e)));
   }, [bindings, !!s]);
+
+  const dictateShortcut = s?.voice_shortcuts?.dictate ?? defaultKeys.dictate;
+  useEffect(() => {
+    if (dictateShortcut !== "RightAlt") return;
+    let rightAltPressed = false;
+    const clear = () => { rightAltPressed = false; };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.code !== "AltRight" || event.defaultPrevented || event.shiftKey || event.metaKey) {
+        clear();
+        return;
+      }
+      if (!event.repeat) rightAltPressed = true;
+      event.preventDefault();
+    };
+    const keyup = (event: KeyboardEvent) => {
+      if (event.code !== "AltRight" || !rightAltPressed) return;
+      clear();
+      event.preventDefault();
+      // The system hook consumes a handled tap, so this only runs when
+      // Windows delivered the physical tap to the focused settings window.
+      void invoke("focused_right_alt").catch((error) => setError(message(error)));
+    };
+    window.addEventListener("keydown", keydown);
+    window.addEventListener("keyup", keyup);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("keydown", keydown);
+      window.removeEventListener("keyup", keyup);
+      window.removeEventListener("blur", clear);
+    };
+  }, [dictateShortcut]);
 
   async function run(action: () => Promise<void>) {
     if (saving.current) return;

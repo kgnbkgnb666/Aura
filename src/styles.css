@@ -82,16 +82,19 @@ html[data-view="overlay"] #root {
   font-size: 10px;
 }
 .float-wave {
-  height: 22px;
+  height: 24px;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
 }
 .float-wave i {
-  width: 2px;
+  width: 3px;
   border-radius: 2px;
-  background: #dedede;
-  transition: height 90ms ease;
+  background: #a4a4a4;
+  transition: height 90ms ease, background-color 90ms ease;
+}
+.float-wave.speaking i {
+  background: #f0fff5;
 }
 .recording-float.error .float-wave-button {
   color: #ffae96;
@@ -164,12 +167,17 @@ html[data-view="overlay"] #root {
 }
 html[data-view="inline"],
 html[data-view="inline"] body {
+  margin: 0;
   background: transparent;
   overflow: hidden;
 }
 .inline-draft {
-  height: 24px;
-  padding: 1px 6px;
+  box-sizing: border-box;
+  max-height: 100vh;
+  padding: 3px 7px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: #fffcf6;
   color: #272c28;
   text-decoration: underline;

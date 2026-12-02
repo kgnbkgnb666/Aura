@@ -800,9 +800,6 @@ class AuraSidecar:
     def _update_job(self, job_id: str, **updates: Any) -> None:
         self.jobs.update(job_id, **updates)
 
-    def _append_job_chunk(self, job_id: str, chunk: str) -> None:
-        self.jobs.append_chunk(job_id, chunk)
-
     def job_status(self, job_id: str) -> JsonDict:
         return {"job": self.jobs.get(job_id), "state": self.state()}
 
@@ -844,10 +841,7 @@ class AuraSidecar:
             self.logs.info("stt", "Transcript ready", transcript)
             self.set_status("正在整理")
 
-            compiled = self.service.compile_transcript(
-                transcript,
-                on_chunk=lambda chunk: self._append_job_chunk(job_id, chunk),
-            ).strip()
+            compiled = self.service.compile_transcript(transcript)
 
             # When falling back to RuleBasedCompiler (no API key), the output is
             # a fixed structural template that looks misleadingly real. Replace it

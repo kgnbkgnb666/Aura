@@ -98,12 +98,6 @@ class ProcessingJobStore:
             if job:
                 job.update(updates)
 
-    def append_chunk(self, job_id: str, chunk: str) -> None:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job:
-                job["compiled"] = f"{job.get('compiled', '')}{chunk}"
-
     def get(self, job_id: str) -> JsonDict:
         with self._lock:
             job = self._jobs.get(job_id)

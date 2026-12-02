@@ -35,6 +35,7 @@ def test_custom_openai_compatible_allows_empty_key_and_normalizes_v1(monkeypatch
     assert captured["url"] == "http://127.0.0.1:11434/v1/chat/completions"
     assert "Authorization" not in captured["headers"]
     assert "thinking" not in captured["json"]
+    assert captured["json"]["stream"] is False
 
 
 def test_deepseek_thinking_is_explicitly_disabled_by_default(monkeypatch):

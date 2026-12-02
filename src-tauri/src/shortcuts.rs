@@ -34,6 +34,12 @@ fn key_code(key: &str) -> Option<u32> {
 
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 
+pub fn allows_focused_right_alt() -> bool {
+    !CAPTURING.load(Ordering::Relaxed)
+        && keyboard().lock().unwrap().bindings.iter()
+            .any(|binding| binding.keys == [0xa5] && binding.event == "aura://record-toggle")
+}
+
 pub fn set_capture(active: bool) {
     if CAPTURING.swap(active, Ordering::Relaxed) != active {
         let mut state = keyboard().lock().unwrap();
@@ -96,8 +102,11 @@ impl Keyboard {
             self.swallowed.insert(key);
             return (true, Some(binding.event));
         }
+        // A click (including a held mouse button during a focus change)
+        // must not consume a keyboard tap. Explicit mixed chords match above.
         if self.down.len() > 1 {
-            self.used.extend(&self.down);
+            let multiple_keys = self.down.iter().filter(|&&key| key < 0x1000).count() > 1;
+            self.used.extend(self.down.iter().filter(|&&key| key >= 0x1000 || multiple_keys));
         }
         let single = self.bindings.iter().any(|b| b.keys == [key]);
         if single {
@@ -226,5 +235,27 @@ mod tests {
         k.discard_released(0xa5, |_| false);
         assert_eq!(k.handle(0xa5, true), (true, None));
         assert_eq!(k.handle(0xa5, false), (true, Some("start")));
+    }
+
+    #[test]
+    fn click_during_right_alt_tap_does_not_consume_the_shortcut() {
+        let mut k = Keyboard {
+            bindings: vec![Binding { keys: vec![0xa5], event: "toggle" }],
+            down: HashSet::new(),
+            used: HashSet::new(),
+            swallowed: HashSet::new(),
+            synthetic_ctrl: false,
+        };
+        for mouse_first in [true, false] {
+            if mouse_first {
+                k.handle(0x1001, true);
+                k.handle(0xa5, true);
+            } else {
+                k.handle(0xa5, true);
+                k.handle(0x1001, true);
+            }
+            assert_eq!(k.handle(0xa5, false), (true, Some("toggle")));
+            k.handle(0x1001, false);
+        }
     }
 }

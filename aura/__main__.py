@@ -26,9 +26,7 @@ def cmd_compile(args: argparse.Namespace) -> int:
         current_transcript=args.text,
         previous_compiled_text=args.previous or "",
     )
-    for chunk in compiler.stream_compile(request):
-        print(chunk, end="", flush=True)
-    print()
+    print(compiler.compile(request))
     return 0
 
 

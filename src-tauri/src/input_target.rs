@@ -226,6 +226,9 @@ pub fn insert_text(text: String) -> Result<bool, String> {
     let Some(target) = TARGET.lock().unwrap().take() else {
         return Ok(false);
     };
+    if unsafe { GetForegroundWindow() as usize } != target.window {
+        return Ok(false);
+    }
     let current = capture(true).0;
     let same_target = current.as_ref() == Some(&target);
     if !same_target {
@@ -363,11 +366,27 @@ fn write_text(target: &Target, text: &str) -> Result<bool, String> {
             ) == inputs.len() as u32
         })
 }
-pub fn preview_anchor() -> Option<Point> {
+fn focused_dictation_target() -> Option<Target> {
     let expected = TARGET.lock().ok()?.clone()?;
-    if capture(true).0.as_ref() != Some(&expected) {
+    if unsafe { GetForegroundWindow() as usize } != expected.window {
         return None;
     }
+    let (current, _) = capture(false);
+    let current = current?;
+    if current.window != expected.window || current.focus != expected.focus
+        || current.element != expected.element
+    {
+        return None;
+    }
+    Some(expected)
+}
+
+pub fn dictation_target_is_focused() -> bool {
+    focused_dictation_target().is_some()
+}
+
+pub fn preview_anchor() -> Option<Point> {
+    let expected = focused_dictation_target()?;
     unsafe {
         let tid = GetWindowThreadProcessId(expected.window as _, std::ptr::null_mut());
         let mut info: GUITHREADINFO = std::mem::zeroed();

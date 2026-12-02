@@ -8,21 +8,35 @@ import { localText } from "./interfaceText";
 import { languageNames } from "./VoicePreferences";
 import { pollProcessingJob } from "./workflows/sidecar";
 
+async function hasFocusedDictationTarget() {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      invoke<boolean>("dictation_target_is_focused").catch(() => false),
+      new Promise<boolean>(resolve => {
+        timer = window.setTimeout(() => resolve(false), 350);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 function Waveform({ volume, active, locale }: { volume: number; active: boolean; locale: string }) {
-  const level = Math.max(0.08, Math.min(1, volume / 1500));
+  const speaking = active && volume >= 50;
+  const level = Math.min(1, Math.sqrt(Math.max(0, volume) / 650));
   return (
     <div
-      className={`float-wave ${active ? "active" : ""}`}
+      className={`float-wave${active ? " active" : ""}${speaking ? " speaking" : ""}`}
       aria-label={localText(active ? "正在录音" : "音量", locale)}
     >
-      {Array.from({ length: 10 }, (_, index) => {
-        const shape = 0.35 + Math.abs(Math.sin(index * 1.7)) * 0.65;
+      {Array.from({ length: 15 }, (_, index) => {
+        const shape = 0.3 + Math.abs(Math.sin((index + 1) * 1.9)) * 0.7;
         return (
           <i
             key={index}
             style={{
-              height: `${2 + (active ? level * shape * 18 : 0)}px`,
-              animationDelay: `${-index * 55}ms`,
+              height: `${speaking ? 4 + (5 + level * 14) * shape : active ? 3 : 2}px`,
             }}
           />
         );
@@ -40,8 +54,10 @@ function DraftText({
 }) {
   const node = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (node.current) node.current.scrollLeft = node.current.scrollWidth;
-  }, [text]);
+    if (!node.current) return;
+    if (inline) node.current.scrollTop = node.current.scrollHeight;
+    else node.current.scrollLeft = node.current.scrollWidth;
+  }, [text, inline]);
   return (
     <span
       ref={node}
@@ -82,17 +98,12 @@ export function RecordingBar() {
   const [language, setLanguage] = useState("en");
   const [recordId, setRecordId] = useState("");
   const [preview, setPreview] = useState("");
-  const [inline, setInline] = useState(false);
+  const [retryListening, setRetryListening] = useState(false);
   const [placement, setPlacement] = useState<"input" | "bar">("bar");
   const session = useRef(0);
-  const captionQueue = useRef(Promise.resolve(false));
-  const caption = useCallback((text: string) => {
-    const next = captionQueue.current
-      .then(() => invoke<boolean>("inline_preview", { text }))
-      .catch(() => false);
-    captionQueue.current = next;
-    return next;
-  }, []);
+  const latestPreview = useRef("");
+  const caption = useCallback((text: string) =>
+    invoke("inline_preview", { text }).catch(() => undefined), []);
   const selection = useRef("");
   const pending = useRef("");
   const hideTimer = useRef<number | undefined>(undefined);
@@ -135,11 +146,13 @@ export function RecordingBar() {
 
   useEffect(() => {
     if (phase !== "recording") return;
+    const currentSession = session.current;
     const id = window.setInterval(
       () =>
         void api
           .status(undefined, 1)
           .then((runtime) => {
+            if (session.current !== currentSession || !recording.current) return;
             setState((current) =>
               current ? { ...current, runtime } : current,
             );
@@ -148,7 +161,7 @@ export function RecordingBar() {
       90,
     );
     return () => window.clearInterval(id);
-  }, [phase]);
+  }, [phase, recordId]);
 
   useEffect(() => {
     if (phase !== "recording" || !recordId) return;
@@ -189,32 +202,35 @@ export function RecordingBar() {
   }, [phase, recordId, state?.settings.stt_provider]);
 
   useEffect(() => {
-    if (
-      !preview ||
-      phase !== "recording" ||
-      placement !== "input" ||
-      mode === "edit"
-    )
-      return;
+    latestPreview.current = preview;
+  }, [preview]);
+
+  useEffect(() => {
+    if (phase !== "recording" || placement !== "input" || mode === "edit") return;
     let stopped = false;
     let timer = 0;
     async function position() {
       if (stopped || !recording.current) return;
-      const shown = await caption(preview);
-      if (!stopped) {
-        setInline(shown);
-        timer = window.setTimeout(() => void position(), 420);
-      }
+      await caption(latestPreview.current);
+      if (!stopped) timer = window.setTimeout(() => void position(), 150);
     }
     void position();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      void caption("");
     };
-  }, [preview, phase, placement, mode, caption]);
+  }, [phase, placement, mode, caption]);
+
+  useEffect(() => {
+    if (retryListening && phase === "recording" &&
+        (preview.trim() || (state?.runtime.volume ?? 0) >= 50)) {
+      setRetryListening(false);
+    }
+  }, [retryListening, phase, preview, state?.runtime.volume]);
 
   const start = useCallback(
-    async (action: "dictate" | "translate" = "dictate") => {
+    async (action: "dictate" | "translate" = "dictate", retry = false) => {
       if (recording.current || busy.current) return;
       busy.current = true;
       try {
@@ -227,21 +243,20 @@ export function RecordingBar() {
         dismissed.current = false;
         clearHideTimer();
         const settings = settingsRef.current;
-        setMode(action);
+        if (!retry) setMode(action);
         setPlacement(settings?.preview_mode ?? "bar");
+        latestPreview.current = "";
         setPreview("");
-        setInline(false);
+        setRetryListening(retry);
         setRecordId("");
-        clearHideTimer();
         pending.current = "";
-        selection.current = "";
+        if (!retry) selection.current = "";
         setPhase("starting");
-        setMessage("正在启动录音");
+        setMessage(retry ? "未听清" : "正在启动录音");
         const [target, started] = await Promise.allSettled([
-          invoke<string | null>("set_bar_visible", {
+          retry ? Promise.resolve(selection.current) : invoke<string | null>("set_bar_visible", {
             visible: true,
             editing: captureSelection,
-            wide: settings?.preview_mode !== "input",
             translating: action === "translate",
           }),
           settings ? api.startRecording() : ensureSidecar().then(api.startRecording),
@@ -271,8 +286,11 @@ export function RecordingBar() {
         setPhase("recording");
       } catch (error) {
         recording.current = false;
-        setPhase("error");
-        setMessage(error instanceof Error ? error.message : String(error));
+        if (!dismissed.current) {
+          setRetryListening(false);
+          setPhase("error");
+          setMessage(error instanceof Error ? error.message : String(error));
+        }
       } finally {
         starting.current = false;
         busy.current = false;
@@ -287,7 +305,11 @@ export function RecordingBar() {
     recording.current = false;
     setPhase("processing");
     setMessage("正在转写…");
+    let retry = false;
     try {
+      // Check at the end shortcut, before recognition or editing can finish.
+      // If focus is lost, returning to the field later must not trigger a paste.
+      const target = placement === "input" ? hasFocusedDictationTarget() : Promise.resolve(true);
       void caption("");
       const stopped = await api.stopRecording(
         true,
@@ -308,8 +330,9 @@ export function RecordingBar() {
       if (!output.trim()) throw new Error("没有可输入的文字");
       pending.current = output;
       const copied = await copyText(output).then(() => true, () => false);
+      const canInsert = await target;
       if (dismissed.current) return;
-      if (await insertText(output).catch(() => false)) {
+      if (canInsert && await insertText(output).catch(() => false)) {
         if (!dismissed.current)
           complete(selection.current ? "撤销改写" : "已输入");
       } else if (copied && !dismissed.current) {
@@ -319,12 +342,21 @@ export function RecordingBar() {
         setMessage("复制失败，点击重试");
       }
     } catch (error) {
-      setPhase("error");
-      setMessage(error instanceof Error ? error.message : String(error));
+      if (!dismissed.current) {
+        const detail = error instanceof Error ? error.message : String(error);
+        retry = /recordingTooQuiet|^Recording volume is too low:|^No audio was recorded\./i.test(detail);
+        if (!retry) {
+          setPhase("error");
+          setMessage(detail);
+        }
+      }
     } finally {
       busy.current = false;
     }
-  }, [complete, mode, language, caption]);
+    if (retry && !dismissed.current) {
+      await start(mode === "translate" ? "translate" : "dictate", true);
+    }
+  }, [complete, mode, language, placement, caption, start]);
 
   useEffect(() => {
     if (phase === "recording" && queuedFinish.current) {
@@ -352,7 +384,7 @@ export function RecordingBar() {
     }
     setPhase("idle");
     setMessage("右 Alt 开始");
-  }, []);
+  }, [caption]);
 
   const toggle = useCallback(
     (action: "dictate" | "translate" = "dictate") => {
@@ -372,19 +404,31 @@ export function RecordingBar() {
 
   useEffect(() => {
     let disposed = false;
-    const disposers: Array<() => void> = [];
-    const keep = (fn: () => void) => (disposed ? fn() : disposers.push(fn));
-    void Promise.all([
-      listen("aura://record-toggle", () => void toggleRef.current()).then(keep),
-      listen("aura://record-translate", () => void toggleRef.current("translate")).then(keep),
-    ]).then(() => {
-      if (!disposed) return invoke("overlay_shortcuts_ready");
-    }).catch((error) => {
-      if (!disposed) console.error("Aura shortcut listener setup failed", error);
-    });
+    let draining = false;
+    async function drain() {
+      if (draining || disposed) return;
+      draining = true;
+      try {
+        while (!disposed) {
+          const action = await invoke<string | null>("take_overlay_shortcut");
+          if (!action || disposed) break;
+          void toggleRef.current(action === "aura://record-translate" ? "translate" : "dictate");
+        }
+      } catch (error) {
+        if (!disposed) console.error("Aura shortcut retrieval failed", error);
+      } finally {
+        draining = false;
+      }
+    }
+    const listener = listen("aura://shortcut-ready", drain);
+    void listener.then(drain).catch(() => undefined);
+    // The recording WebView starts hidden. Read pending shortcuts even if
+    // it missed the event that would have started the first recording.
+    const poll = window.setInterval(() => void drain(), 250);
     return () => {
       disposed = true;
-      disposers.forEach((fn) => fn());
+      window.clearInterval(poll);
+      void listener.then(stop => stop()).catch(() => undefined);
     };
   }, []);
 
@@ -407,6 +451,7 @@ export function RecordingBar() {
   };
   const canUndo = phase === "done" && message === "撤销改写";
   const active = phase === "recording";
+  const noSpeech = retryListening && (phase === "starting" || active);
   let action = toggle;
   let actionLabel = active
     ? "完成听写"
@@ -428,7 +473,7 @@ export function RecordingBar() {
           </strong>
         </div>
       )}
-      <main className={`recording-float ${phase}`}>
+      <main className={`recording-float ${noSpeech ? "error" : phase}`}>
         <button
           className="float-action cancel"
           title={l("取消并隐藏")}
@@ -439,13 +484,15 @@ export function RecordingBar() {
         </button>
         <button
           className="float-wave-button"
-          title={l(message)}
-          aria-label={l(message)}
+          title={l(noSpeech ? "未听清" : message)}
+          aria-label={l(noSpeech ? "未听清" : message)}
           disabled={phase === "processing"}
           onClick={() => void action()}
         >
           {phase === "processing" ? (
             <span className="float-status"><LoaderCircle size={13} className="float-spinner" />{l("处理中")}</span>
+          ) : noSpeech ? (
+            <small>{l("未听清")}</small>
           ) : phase === "starting" ? (
             <span className="float-status"><LoaderCircle size={13} className="float-spinner" />{l("启动中")}</span>
           ) : phase === "recover" ? (
@@ -464,7 +511,7 @@ export function RecordingBar() {
             </small>
           ) : phase === "done" ? (
             <small>{l(message)}</small>
-          ) : active && preview && !inline ? (
+          ) : active && preview && placement === "bar" ? (
             <DraftText text={preview} />
           ) : (
             <Waveform locale={locale} volume={state?.runtime.volume || 0} active={active} />

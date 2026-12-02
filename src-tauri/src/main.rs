@@ -33,7 +33,7 @@ mod desktop_input {
         Foundation::{LPARAM, LRESULT, WPARAM},
         UI::{
             Input::KeyboardAndMouse::GetAsyncKeyState,
-            WindowsAndMessaging::{CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP},
+            WindowsAndMessaging::{CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP},
         },
     };
 
@@ -51,15 +51,10 @@ mod desktop_input {
 
     fn dispatch(action: Option<&'static str>) {
         if let (Some(app), Some(action)) = (APP.get(), action) {
+            app.state::<OverlayShortcutState>().enqueue(action);
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
-                let state = handle.state::<OverlayShortcutState>();
-                let mut overlay = state.0.lock().unwrap();
-                if overlay.ready {
-                    let _ = handle.emit_to("recording-bar", action, ());
-                } else {
-                    overlay.pending.get_or_insert(action);
-                }
+                let _ = handle.emit_to("recording-bar", "aura://shortcut-ready", ());
             });
         }
     }
@@ -70,7 +65,12 @@ mod desktop_input {
         let down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
         let up = wparam == WM_KEYUP as usize || wparam == WM_SYSKEYUP as usize;
         if down || up {
-            let (swallow, action) = shortcuts::handle(event.vkCode, down, key_is_down);
+            let key = if event.vkCode == 0x12 && event.flags & LLKHF_EXTENDED != 0 {
+                0xa5 // Extended VK_MENU is Right Alt.
+            } else {
+                event.vkCode
+            };
+            let (swallow, action) = shortcuts::handle(key, down, key_is_down);
             dispatch(action);
             if swallow { return 1; }
         }
@@ -86,6 +86,16 @@ mod desktop_input {
             _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
         };
         let (swallow, action) = shortcuts::handle(key, down, key_is_down);
+        if down && !swallow {
+            if let Some(app) = APP.get() {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(window) = handle.get_webview_window("inline-preview") {
+                        clear_inline_preview(&window);
+                    }
+                });
+            }
+        }
         dispatch(action);
         if swallow { return 1; }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
@@ -564,9 +574,9 @@ fn show_main(app: tauri::AppHandle, tab: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<bool>, wide: Option<bool>, translating: Option<bool>) -> Result<Option<String>, String> {
+async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<bool>, translating: Option<bool>) -> Result<Option<String>, String> {
     let bar = app.get_webview_window("recording-bar").ok_or("听写浮窗未就绪")?;
-    let bar_width:f64 = if wide.unwrap_or(false) || translating.unwrap_or(false) { 264.0 } else { 124.0 };
+    let bar_width = 264.0;
     #[cfg(target_os = "windows")]
     let position = |point: Option<(i32, i32)>| -> Result<(), String> {
         if let Some((x, y)) = point {
@@ -604,30 +614,90 @@ async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<b
     (if visible { bar.show() } else { bar.hide() }).map(|_| None).map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
+static CAPTION_REVISION: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+#[cfg(windows)]
+fn set_caption_visible(window: &tauri::WebviewWindow, visible: bool) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    unsafe { ShowWindow(hwnd.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }); }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn clear_inline_preview(window: &tauri::WebviewWindow) {
+    let mut revision = CAPTION_REVISION.lock().unwrap();
+    *revision += 1;
+    let _ = set_caption_visible(window, false);
+}
+
 #[tauri::command]
-async fn inline_preview(app: tauri::AppHandle, text: String) -> Result<bool,String> {
-    let window = app.get_webview_window("inline-preview").ok_or("预览窗口不可用")?;
+async fn inline_preview(app: tauri::AppHandle, text: String) -> Result<(), String> {
     #[cfg(windows)]
-    if !text.is_empty() {
-        if let Some((x,y))=input_target::preview_anchor() {
-            if let Some(monitor)=window.monitor_from_point(x as f64,y as f64).map_err(|e|e.to_string())? {
-                let area=monitor.work_area();
-                let scale=monitor.scale_factor();
-                let width=(text.chars().count() as f64*14.0+18.0).clamp(45.0,280.0);
-                window.set_size(tauri::LogicalSize::new(width,26.0)).map_err(|e|e.to_string())?;
-                let right=area.position.x + area.size.width as i32;
-                let bottom=area.position.y + area.size.height as i32;
-                window.set_position(PhysicalPosition::new(x.min(right-(width*scale) as i32).max(area.position.x),
-                    y.min(bottom-(26.0*scale) as i32).max(area.position.y))).map_err(|e|e.to_string())?;
-                window.emit("aura://draft",text).map_err(|e|e.to_string())?;
-                unsafe {windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(window.hwnd().map_err(|e|e.to_string())?.0, 4);}
-                return Ok(true);
-            }
+    {
+        let window = app.get_webview_window("inline-preview").ok_or("预览窗口不可用")?;
+        if text.trim().is_empty() {
+            return app.run_on_main_thread(move || clear_inline_preview(&window))
+                .map_err(|error| error.to_string());
         }
+        let requested = {
+            let mut revision = CAPTION_REVISION.lock().unwrap();
+            *revision += 1;
+            *revision
+        };
+        // UI Automation can block while another app responds. A clear request
+        // can still hide the caption and invalidate this lookup in the meantime.
+        let anchor = tauri::async_runtime::spawn_blocking(input_target::preview_anchor).await.ok().flatten();
+        app.run_on_main_thread(move || {
+            let revision = CAPTION_REVISION.lock().unwrap();
+            if *revision != requested {
+                return;
+            }
+            let result = (|| -> Result<bool, tauri::Error> {
+                let Some((x, y)) = anchor else {
+                    return Ok(false);
+                };
+                let Some(monitor) = window.monitor_from_point(x as f64, y as f64)? else {
+                    return Ok(false);
+                };
+                let area = monitor.work_area();
+                let scale = monitor.scale_factor();
+                let text_width = |line: &str| line.chars()
+                    .map(|ch| if ch.is_ascii() { 8 } else { 14 }).sum::<usize>();
+                let lines = text.lines().map(|line| text_width(line).max(1).div_ceil(338))
+                    .sum::<usize>().clamp(1, 4);
+                let width = text.lines().map(text_width).max().unwrap_or(0).saturating_add(14)
+                    .clamp(45, 352) as f64;
+                let height = (lines * 20 + 6) as f64;
+                window.set_size(tauri::LogicalSize::new(width, height))?;
+                let right = area.position.x + area.size.width as i32;
+                let bottom = area.position.y + area.size.height as i32;
+                window.set_position(PhysicalPosition::new(
+                    x.min(right - (width * scale) as i32).max(area.position.x),
+                    y.min(bottom - (height * scale) as i32).max(area.position.y),
+                ))?;
+                window.emit("aura://draft", text)?;
+                Ok(true)
+            })();
+            let _ = set_caption_visible(&window, matches!(result, Ok(true)));
+        }).map_err(|error| error.to_string())
     }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, text);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn dictation_target_is_focused() -> bool {
     #[cfg(windows)]
-    unsafe {windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(window.hwnd().map_err(|e|e.to_string())?.0,0);}
-    Ok(false)
+    return tauri::async_runtime::spawn_blocking(input_target::dictation_target_is_focused)
+        .await
+        .unwrap_or(false);
+    #[cfg(not(windows))]
+    false
 }
 
 #[tauri::command]
@@ -641,23 +711,34 @@ fn set_shortcut_capture(window: tauri::WebviewWindow, active: bool) {
 }
 
 #[derive(Default)]
-struct OverlayShortcuts {
-    ready: bool,
-    pending: Option<&'static str>,
+struct OverlayShortcutState(std::sync::Mutex<std::collections::VecDeque<&'static str>>);
+
+impl OverlayShortcutState {
+    fn enqueue(&self, action: &'static str) {
+        let mut pending = self.0.lock().unwrap();
+        if pending.len() == 4 {
+            pending.pop_front();
+        }
+        pending.push_back(action);
+    }
 }
 
-#[derive(Default)]
-struct OverlayShortcutState(std::sync::Mutex<OverlayShortcuts>);
+#[tauri::command]
+fn focused_right_alt(window: tauri::WebviewWindow, app: tauri::AppHandle) {
+    if window.label() == "main" && window.is_focused().unwrap_or(false)
+        && shortcuts::allows_focused_right_alt()
+    {
+        app.state::<OverlayShortcutState>().enqueue("aura://record-toggle");
+        let _ = app.emit_to("recording-bar", "aura://shortcut-ready", ());
+    }
+}
 
 #[tauri::command]
-fn overlay_shortcuts_ready(window: tauri::WebviewWindow, state: tauri::State<'_, OverlayShortcutState>) {
-    if window.label() != "recording-bar" {
-        return;
-    }
-    let mut overlay = state.0.lock().unwrap();
-    overlay.ready = true;
-    if let Some(action) = overlay.pending.take() {
-        let _ = window.emit(action, ());
+fn take_overlay_shortcut(window: tauri::WebviewWindow, state: tauri::State<'_, OverlayShortcutState>) -> Option<&'static str> {
+    if window.label() == "recording-bar" {
+        state.0.lock().unwrap().pop_front()
+    } else {
+        None
     }
 }
 
@@ -743,13 +824,15 @@ fn main() {
             show_main,
             set_bar_visible,
             inline_preview,
+            dictation_target_is_focused,
             undo_edit,
             export_dictionary,
             export_rewrite_skills,
             copy_text,
             insert_text,
             set_shortcut_capture,
-            overlay_shortcuts_ready
+            focused_right_alt,
+            take_overlay_shortcut
         ])
         .setup(move |app| {
             desktop_input::install(app.handle().clone());
@@ -757,7 +840,7 @@ fn main() {
             let overlay = WebviewWindowBuilder::new(app, "recording-bar", WebviewUrl::App("index.html?view=overlay".into()))
                 .title("Aura 听写")
                 .visible(false)
-                .inner_size(124.0, 40.0)
+                .inner_size(264.0, 40.0)
                 .resizable(false)
                 .decorations(false)
                 .transparent(true)
