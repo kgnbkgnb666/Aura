@@ -374,8 +374,6 @@ class AuraService:
 2.xxx
 3.xxx
 」
-
-
 """
             content = spoken
         try:
