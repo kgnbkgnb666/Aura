@@ -1,6 +1,5 @@
 """Bailian message ASR uses JSON task events and unwrapped binary PCM frames."""
 import json
-import logging
 import uuid
 import threading
 import wave

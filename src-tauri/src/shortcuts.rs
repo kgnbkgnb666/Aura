@@ -1,6 +1,9 @@
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
 
 #[derive(Deserialize)]
 pub struct Shortcuts {
@@ -36,7 +39,11 @@ static CAPTURING: AtomicBool = AtomicBool::new(false);
 
 pub fn allows_focused_right_alt() -> bool {
     !CAPTURING.load(Ordering::Relaxed)
-        && keyboard().lock().unwrap().bindings.iter()
+        && keyboard()
+            .lock()
+            .unwrap()
+            .bindings
+            .iter()
             .any(|binding| binding.keys == [0xa5] && binding.event == "aura://record-toggle")
 }
 
@@ -106,7 +113,11 @@ impl Keyboard {
         // must not consume a keyboard tap. Explicit mixed chords match above.
         if self.down.len() > 1 {
             let multiple_keys = self.down.iter().filter(|&&key| key < 0x1000).count() > 1;
-            self.used.extend(self.down.iter().filter(|&&key| key >= 0x1000 || multiple_keys));
+            self.used.extend(
+                self.down
+                    .iter()
+                    .filter(|&&key| key >= 0x1000 || multiple_keys),
+            );
         }
         let single = self.bindings.iter().any(|b| b.keys == [key]);
         if single {
@@ -138,7 +149,11 @@ fn keyboard() -> &'static Mutex<Keyboard> {
     })
 }
 
-pub fn handle(key: u32, pressed: bool, is_down: impl Fn(u32) -> bool) -> (bool, Option<&'static str>) {
+pub fn handle(
+    key: u32,
+    pressed: bool,
+    is_down: impl Fn(u32) -> bool,
+) -> (bool, Option<&'static str>) {
     if CAPTURING.load(Ordering::Relaxed) {
         return (false, None);
     }
@@ -224,7 +239,10 @@ mod tests {
     #[test]
     fn missing_release_from_another_window_does_not_block_a_tap() {
         let mut k = Keyboard {
-            bindings: vec![Binding { keys: vec![0xa5], event: "start" }],
+            bindings: vec![Binding {
+                keys: vec![0xa5],
+                event: "start",
+            }],
             down: HashSet::new(),
             used: HashSet::new(),
             swallowed: HashSet::new(),
@@ -240,7 +258,10 @@ mod tests {
     #[test]
     fn click_during_right_alt_tap_does_not_consume_the_shortcut() {
         let mut k = Keyboard {
-            bindings: vec![Binding { keys: vec![0xa5], event: "toggle" }],
+            bindings: vec![Binding {
+                keys: vec![0xa5],
+                event: "toggle",
+            }],
             down: HashSet::new(),
             used: HashSet::new(),
             swallowed: HashSet::new(),

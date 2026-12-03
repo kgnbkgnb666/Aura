@@ -72,7 +72,10 @@ pub fn initial_bar_point() -> Option<Point> {
         info.cbSize = std::mem::size_of_val(&info) as u32;
         let mut point: POINT = std::mem::zeroed();
         if !window.is_null()
-            && GetGUIThreadInfo(GetWindowThreadProcessId(window, std::ptr::null_mut()), &mut info) != 0
+            && GetGUIThreadInfo(
+                GetWindowThreadProcessId(window, std::ptr::null_mut()),
+                &mut info,
+            ) != 0
             && !info.hwndCaret.is_null()
         {
             point.x = info.rcCaret.left;
@@ -93,9 +96,9 @@ impl Drop for ComApartment {
 }
 
 // Keep the COM interface on the calling thread. Only the element identity crosses requests.
-unsafe fn focused_editor(
-    read_selection: bool,
-) -> Option<(Option<Vec<i32>>, Option<Point>, Option<Selection>)> {
+type FocusDetails = (Option<Vec<i32>>, Option<Point>, Option<Selection>);
+
+unsafe fn focused_editor(read_selection: bool) -> Option<FocusDetails> {
     CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
     let _apartment = ComApartment;
     let automation: IUIAutomation =
@@ -280,7 +283,7 @@ pub fn undo_edit() -> Result<bool, String> {
             range
                 .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -count)
                 .ok()?;
-            if range.GetText(-1).ok()?.to_string() != edit.replacement {
+            if range.GetText(-1).ok()? != edit.replacement.as_str() {
                 return None;
             }
             range.Select().ok()
@@ -373,7 +376,8 @@ fn focused_dictation_target() -> Option<Target> {
     }
     let (current, _) = capture(false);
     let current = current?;
-    if current.window != expected.window || current.focus != expected.focus
+    if current.window != expected.window
+        || current.focus != expected.focus
         || current.element != expected.element
     {
         return None;

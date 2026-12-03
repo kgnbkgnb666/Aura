@@ -33,7 +33,12 @@ mod desktop_input {
         Foundation::{LPARAM, LRESULT, WPARAM},
         UI::{
             Input::KeyboardAndMouse::GetAsyncKeyState,
-            WindowsAndMessaging::{CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP},
+            WindowsAndMessaging::{
+                CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
+                MSG, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                WM_SYSKEYDOWN, WM_SYSKEYUP,
+            },
         },
     };
 
@@ -60,7 +65,9 @@ mod desktop_input {
     }
 
     unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code < 0 { return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam); }
+        if code < 0 {
+            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+        }
         let event = &*(lparam as *const KBDLLHOOKSTRUCT);
         let down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
         let up = wparam == WM_KEYUP as usize || wparam == WM_SYSKEYUP as usize;
@@ -72,17 +79,24 @@ mod desktop_input {
             };
             let (swallow, action) = shortcuts::handle(key, down, key_is_down);
             dispatch(action);
-            if swallow { return 1; }
+            if swallow {
+                return 1;
+            }
         }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
 
     unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code < 0 { return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam); }
+        if code < 0 {
+            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+        }
         let (key, down) = match wparam as u32 {
-            WM_LBUTTONDOWN => (0x1001, true), WM_LBUTTONUP => (0x1001, false),
-            WM_RBUTTONDOWN => (0x1002, true), WM_RBUTTONUP => (0x1002, false),
-            WM_MBUTTONDOWN => (0x1003, true), WM_MBUTTONUP => (0x1003, false),
+            WM_LBUTTONDOWN => (0x1001, true),
+            WM_LBUTTONUP => (0x1001, false),
+            WM_RBUTTONDOWN => (0x1002, true),
+            WM_RBUTTONUP => (0x1002, false),
+            WM_MBUTTONDOWN => (0x1003, true),
+            WM_MBUTTONUP => (0x1003, false),
             _ => return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam),
         };
         let (swallow, action) = shortcuts::handle(key, down, key_is_down);
@@ -97,25 +111,37 @@ mod desktop_input {
             }
         }
         dispatch(action);
-        if swallow { return 1; }
+        if swallow {
+            return 1;
+        }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
 
     pub fn install(app: tauri::AppHandle) {
         let _ = APP.set(app);
         std::thread::spawn(|| unsafe {
-            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
-            let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), std::ptr::null_mut(), 0);
-            if hook.is_null() { eprintln!("Aura: keyboard shortcut hook failed: {}", std::io::Error::last_os_error()); }
-            if mouse_hook.is_null() { eprintln!("Aura: mouse shortcut hook failed"); }
-            if hook.is_null() && mouse_hook.is_null() { return; }
+            let hook =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
+            let mouse_hook =
+                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), std::ptr::null_mut(), 0);
+            if hook.is_null() {
+                eprintln!(
+                    "Aura: keyboard shortcut hook failed: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+            if mouse_hook.is_null() {
+                eprintln!("Aura: mouse shortcut hook failed");
+            }
+            if hook.is_null() && mouse_hook.is_null() {
+                return;
+            }
             let mut message: MSG = std::mem::zeroed();
             while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {}
         });
     }
 
     pub use super::input_target::insert_text;
-
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -570,25 +596,42 @@ fn hide_window(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn show_main(app: tauri::AppHandle, tab: String) -> Result<(), String> {
     show_main_window(&app)?;
-    app.emit("aura://open-settings", tab).map_err(|error| error.to_string())
+    app.emit("aura://open-settings", tab)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<bool>, translating: Option<bool>) -> Result<Option<String>, String> {
-    let bar = app.get_webview_window("recording-bar").ok_or("听写浮窗未就绪")?;
+async fn set_bar_visible(
+    app: tauri::AppHandle,
+    visible: bool,
+    editing: Option<bool>,
+    translating: Option<bool>,
+) -> Result<Option<String>, String> {
+    let bar = app
+        .get_webview_window("recording-bar")
+        .ok_or("听写浮窗未就绪")?;
     let bar_width = 264.0;
     #[cfg(target_os = "windows")]
     let position = |point: Option<(i32, i32)>| -> Result<(), String> {
         if let Some((x, y)) = point {
-            if let Some(monitor) = bar.monitor_from_point(x as f64, y as f64).map_err(|e| e.to_string())? {
+            if let Some(monitor) = bar
+                .monitor_from_point(x as f64, y as f64)
+                .map_err(|e| e.to_string())?
+            {
                 let area = monitor.work_area();
                 let scale = monitor.scale_factor();
                 let width = (bar_width * scale).round() as i32;
-                let inset = ((if translating.unwrap_or(false){100.0}else{64.0}) * scale).round() as i32;
+                let inset = ((if translating.unwrap_or(false) {
+                    100.0
+                } else {
+                    64.0
+                }) * scale)
+                    .round() as i32;
                 bar.set_position(PhysicalPosition::new(
                     area.position.x + (area.size.width as i32 - width) / 2,
                     area.position.y + area.size.height as i32 - inset,
-                )).map_err(|e| e.to_string())?;
+                ))
+                .map_err(|e| e.to_string())?;
             }
         }
         Ok(())
@@ -596,22 +639,39 @@ async fn set_bar_visible(app: tauri::AppHandle, visible: bool, editing: Option<b
     #[cfg(target_os = "windows")]
     let initial_point = input_target::initial_bar_point();
     if visible {
-        bar.set_size(tauri::LogicalSize::new(bar_width, if translating.unwrap_or(false){76.0}else{40.0})).map_err(|e|e.to_string())?;
+        bar.set_size(tauri::LogicalSize::new(
+            bar_width,
+            if translating.unwrap_or(false) {
+                76.0
+            } else {
+                40.0
+            },
+        ))
+        .map_err(|e| e.to_string())?;
         #[cfg(target_os = "windows")]
         let _ = position(initial_point);
     }
     #[cfg(target_os = "windows")]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
-        ShowWindow(bar.hwnd().map_err(|e| e.to_string())?.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        let (point, selected) = if visible { input_target::remember(editing.unwrap_or(false)) } else { (None, None) };
+        ShowWindow(
+            bar.hwnd().map_err(|e| e.to_string())?.0,
+            if visible { SW_SHOWNOACTIVATE } else { SW_HIDE },
+        );
+        let (point, selected) = if visible {
+            input_target::remember(editing.unwrap_or(false))
+        } else {
+            (None, None)
+        };
         if visible && point != initial_point {
             let _ = position(point);
         }
         Ok(selected)
     }
     #[cfg(not(target_os = "windows"))]
-    (if visible { bar.show() } else { bar.hide() }).map(|_| None).map_err(|e| e.to_string())
+    (if visible { bar.show() } else { bar.hide() })
+        .map(|_| None)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -621,7 +681,9 @@ static CAPTION_REVISION: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 fn set_caption_visible(window: &tauri::WebviewWindow, visible: bool) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    unsafe { ShowWindow(hwnd.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }); }
+    unsafe {
+        ShowWindow(hwnd.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    }
     Ok(())
 }
 
@@ -636,9 +698,12 @@ fn clear_inline_preview(window: &tauri::WebviewWindow) {
 async fn inline_preview(app: tauri::AppHandle, text: String) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let window = app.get_webview_window("inline-preview").ok_or("预览窗口不可用")?;
+        let window = app
+            .get_webview_window("inline-preview")
+            .ok_or("预览窗口不可用")?;
         if text.trim().is_empty() {
-            return app.run_on_main_thread(move || clear_inline_preview(&window))
+            return app
+                .run_on_main_thread(move || clear_inline_preview(&window))
                 .map_err(|error| error.to_string());
         }
         let requested = {
@@ -648,7 +713,10 @@ async fn inline_preview(app: tauri::AppHandle, text: String) -> Result<(), Strin
         };
         // UI Automation can block while another app responds. A clear request
         // can still hide the caption and invalidate this lookup in the meantime.
-        let anchor = tauri::async_runtime::spawn_blocking(input_target::preview_anchor).await.ok().flatten();
+        let anchor = tauri::async_runtime::spawn_blocking(input_target::preview_anchor)
+            .await
+            .ok()
+            .flatten();
         app.run_on_main_thread(move || {
             let revision = CAPTION_REVISION.lock().unwrap();
             if *revision != requested {
@@ -663,11 +731,22 @@ async fn inline_preview(app: tauri::AppHandle, text: String) -> Result<(), Strin
                 };
                 let area = monitor.work_area();
                 let scale = monitor.scale_factor();
-                let text_width = |line: &str| line.chars()
-                    .map(|ch| if ch.is_ascii() { 8 } else { 14 }).sum::<usize>();
-                let lines = text.lines().map(|line| text_width(line).max(1).div_ceil(338))
-                    .sum::<usize>().clamp(1, 4);
-                let width = text.lines().map(text_width).max().unwrap_or(0).saturating_add(14)
+                let text_width = |line: &str| {
+                    line.chars()
+                        .map(|ch| if ch.is_ascii() { 8 } else { 14 })
+                        .sum::<usize>()
+                };
+                let lines = text
+                    .lines()
+                    .map(|line| text_width(line).max(1).div_ceil(338))
+                    .sum::<usize>()
+                    .clamp(1, 4);
+                let width = text
+                    .lines()
+                    .map(text_width)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(14)
                     .clamp(45, 352) as f64;
                 let height = (lines * 20 + 6) as f64;
                 window.set_size(tauri::LogicalSize::new(width, height))?;
@@ -681,7 +760,8 @@ async fn inline_preview(app: tauri::AppHandle, text: String) -> Result<(), Strin
                 Ok(true)
             })();
             let _ = set_caption_visible(&window, matches!(result, Ok(true)));
-        }).map_err(|error| error.to_string())
+        })
+        .map_err(|error| error.to_string())
     }
     #[cfg(not(windows))]
     {
@@ -725,16 +805,21 @@ impl OverlayShortcutState {
 
 #[tauri::command]
 fn focused_right_alt(window: tauri::WebviewWindow, app: tauri::AppHandle) {
-    if window.label() == "main" && window.is_focused().unwrap_or(false)
+    if window.label() == "main"
+        && window.is_focused().unwrap_or(false)
         && shortcuts::allows_focused_right_alt()
     {
-        app.state::<OverlayShortcutState>().enqueue("aura://record-toggle");
+        app.state::<OverlayShortcutState>()
+            .enqueue("aura://record-toggle");
         let _ = app.emit_to("recording-bar", "aura://shortcut-ready", ());
     }
 }
 
 #[tauri::command]
-fn take_overlay_shortcut(window: tauri::WebviewWindow, state: tauri::State<'_, OverlayShortcutState>) -> Option<&'static str> {
+fn take_overlay_shortcut(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, OverlayShortcutState>,
+) -> Option<&'static str> {
     if window.label() == "recording-bar" {
         state.0.lock().unwrap().pop_front()
     } else {
@@ -753,23 +838,48 @@ async fn undo_edit() -> Result<bool, String> {
 #[tauri::command]
 async fn export_dictionary(app: tauri::AppHandle, words: Vec<String>) -> Result<(), String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(file) = app.dialog().file().add_filter("TXT", &["txt"]).set_file_name("aura-dictionary.txt").blocking_save_file() else {return Ok(());};
-    std::fs::write(file.into_path().map_err(|e| e.to_string())?, words.join("\r\n")).map_err(|e| e.to_string())
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter("TXT", &["txt"])
+        .set_file_name("aura-dictionary.txt")
+        .blocking_save_file()
+    else {
+        return Ok(());
+    };
+    std::fs::write(
+        file.into_path().map_err(|e| e.to_string())?,
+        words.join("\r\n"),
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn export_rewrite_skills(app: tauri::AppHandle, skills: Vec<serde_json::Value>) -> Result<(), String> {
+async fn export_rewrite_skills(
+    app: tauri::AppHandle,
+    skills: Vec<serde_json::Value>,
+) -> Result<(), String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(file) = app.dialog().file().add_filter("Aura Skills", &["json"])
-        .set_file_name("aura-rewrite-skills.json").blocking_save_file() else {return Ok(());};
-    let path=file.into_path().map_err(|e|e.to_string())?;
-    let content=serde_json::to_vec_pretty(&serde_json::json!({"version":1,"skills":skills})).map_err(|e|e.to_string())?;
-    std::fs::write(path,content).map_err(|e|e.to_string())
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter("Aura Skills", &["json"])
+        .set_file_name("aura-rewrite-skills.json")
+        .blocking_save_file()
+    else {
+        return Ok(());
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let content = serde_json::to_vec_pretty(&serde_json::json!({"version":1,"skills":skills}))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(path, content).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn copy_text(text: String) -> Result<(), String> {
-    arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set_text(text))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -837,31 +947,52 @@ fn main() {
         .setup(move |app| {
             desktop_input::install(app.handle().clone());
 
-            let overlay = WebviewWindowBuilder::new(app, "recording-bar", WebviewUrl::App("index.html?view=overlay".into()))
-                .title("Aura 听写")
-                .visible(false)
-                .inner_size(264.0, 40.0)
-                .resizable(false)
-                .decorations(false)
-                .transparent(true)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .shadow(false)
-                .focusable(false)
-                .focused(false)
-                .build()?;
+            let overlay = WebviewWindowBuilder::new(
+                app,
+                "recording-bar",
+                WebviewUrl::App("index.html?view=overlay".into()),
+            )
+            .title("Aura 听写")
+            .visible(false)
+            .inner_size(264.0, 40.0)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .focusable(false)
+            .focused(false)
+            .build()?;
             overlay.set_ignore_cursor_events(false)?;
             if let Some(monitor) = overlay.current_monitor()? {
                 let size = monitor.size();
                 let origin = monitor.position();
                 let width = overlay.outer_size()?.width as i32;
                 let inset = (96.0 * monitor.scale_factor()) as i32;
-                overlay.set_position(PhysicalPosition::new(origin.x + (size.width as i32 - width) / 2, origin.y + size.height as i32 - inset))?;
+                overlay.set_position(PhysicalPosition::new(
+                    origin.x + (size.width as i32 - width) / 2,
+                    origin.y + size.height as i32 - inset,
+                ))?;
             }
 
-            let caption = WebviewWindowBuilder::new(app, "inline-preview", WebviewUrl::App("index.html?view=inline".into()))
-                .title("Aura 字幕").inner_size(200.0,26.0).visible(false).resizable(false).decorations(false)
-                .transparent(true).always_on_top(true).skip_taskbar(true).shadow(false).focusable(false).focused(false).build()?;
+            let caption = WebviewWindowBuilder::new(
+                app,
+                "inline-preview",
+                WebviewUrl::App("index.html?view=inline".into()),
+            )
+            .title("Aura 字幕")
+            .inner_size(200.0, 26.0)
+            .visible(false)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .focusable(false)
+            .focused(false)
+            .build()?;
             caption.set_ignore_cursor_events(true)?;
 
             let icon = Image::from_bytes(include_bytes!("../icons/icon.ico"))
@@ -892,7 +1023,9 @@ fn main() {
                                 state.shutdown();
                             }
 
-                            if let Some(icon) = app.tray_by_id("main") { let _ = icon.set_visible(false); }
+                            if let Some(icon) = app.tray_by_id("main") {
+                                let _ = icon.set_visible(false);
+                            }
                             app.exit(0);
                         }
                         _ => {}
@@ -911,7 +1044,10 @@ fn main() {
                 .build(app)?;
 
             #[cfg(windows)]
-            if let (Ok(dir), Ok(handle)) = (app.path().app_local_data_dir(), _tray.with_inner_tray_icon(|i| i.window_handle() as usize)) {
+            if let (Ok(dir), Ok(handle)) = (
+                app.path().app_local_data_dir(),
+                _tray.with_inner_tray_icon(|i| i.window_handle() as usize),
+            ) {
                 tray_registration::remember(&dir.join("tray-registration.json"), handle);
             }
             if !start_minimized {
@@ -922,11 +1058,15 @@ fn main() {
         .on_window_event(|window, event| {
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
-                    if window.label() == "main" { shortcuts::set_capture(false); }
+                    if window.label() == "main" {
+                        shortcuts::set_capture(false);
+                    }
                     let _ = window.hide();
                     api.prevent_close();
                 }
-                WindowEvent::Focused(false) if window.label() == "main" => shortcuts::set_capture(false),
+                WindowEvent::Focused(false) if window.label() == "main" => {
+                    shortcuts::set_capture(false)
+                }
                 WindowEvent::Destroyed => {
                     // Clean up sidecar when window is actually destroyed (app exit)
                     if let Some(app) = window.app_handle().try_state::<SidecarState>() {
