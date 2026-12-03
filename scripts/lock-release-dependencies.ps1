@@ -31,8 +31,8 @@ try {
         --allow-unsafe `
         --resolver=backtracking `
         --strip-extras `
-        --output-file=requirements-release.lock `
-        requirements-build.txt
+        --output-file=requirements/release.lock `
+        requirements/build.txt
     if ($LASTEXITCODE -ne 0) {
         throw "Dependency lock generation failed with exit code $LASTEXITCODE."
     }
@@ -40,4 +40,4 @@ try {
     Pop-Location
 }
 
-Write-Host "Updated requirements-release.lock with Python 3.12."
+Write-Host "Updated requirements/release.lock with Python 3.12."

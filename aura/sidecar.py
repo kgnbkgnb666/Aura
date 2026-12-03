@@ -36,6 +36,7 @@ from .modes import ModeRegistry
 from .recorder import AudioRecorder
 from .app_context import foreground_app
 from .providers.stt.qwen import QwenStream, QwenTranscriber
+from .hotwords import HotwordIndex, HotwordSession
 from .runtime import ProcessingJobStore, RuntimeLog
 from .service import AuraService
 from .windows_startup import restore_missing_startup_entry
@@ -265,6 +266,10 @@ class AuraSidecar:
             settings_store=self.settings_store,
         )
         self.logs = RuntimeLog()
+        self._trace_hotwords = os.environ.get("AURA_HOTWORDS_TRACE") == "1"
+        self.hotwords = HotwordIndex(self.settings_store.data_dir / "hotwords.sqlite")
+        if self.service.settings.vocabulary:
+            self._refresh_hotwords()
         self.jobs = ProcessingJobStore()
         self.recent_dictations = []
         self.recording_context = ("", "")
@@ -526,7 +531,25 @@ class AuraSidecar:
                     not isinstance(word, str) or not word.strip() or len(word) > 80 for word in words
                 ):
                     raise ValueError("词典最多 200 项，每项 1–80 个字符")
+            if "vocabulary_details" in payload:
+                details = payload["vocabulary_details"]
+                if not isinstance(details, dict) or len(details) > 200 or any(
+                    not isinstance(v, dict) or any(
+                        k not in {"description", "domain"} or not isinstance(s, str)
+                        or len(s) > (160 if k == "description" else 48)
+                        for k, s in v.items()
+                    ) for v in details.values()
+                ):
+                    raise ValueError("无效的词典描述或领域")
+            else:
+                details = settings.vocabulary_details
+            if "vocabulary" in payload:
                 settings.vocabulary = list(dict.fromkeys(word.strip() for word in words))
+            if "vocabulary" in payload or "vocabulary_details" in payload:
+                settings.vocabulary_details = {
+                    word: {k: text.strip() for k, text in details[word].items() if text.strip()}
+                    for word in settings.vocabulary if details.get(word)
+                }
             settings.hotkey = str(payload.get("hotkey") or settings.hotkey)
             settings.push_to_talk_key = str(payload.get("push_to_talk_key") or settings.push_to_talk_key)
             settings.auto_copy = bool(payload.get("auto_copy", settings.auto_copy))
@@ -539,6 +562,8 @@ class AuraSidecar:
             language = str(payload.get("ui_language") or settings.ui_language)
             settings.ui_language = language if language in {"zh-CN", "zh-TW", "en", "ja"} else "zh-CN"
             self.settings_store.save(settings)
+            if "vocabulary" in payload or "vocabulary_details" in payload:
+                self._refresh_hotwords()
             self.latest_status = "设置已保存"
             self.logs.info("settings", "General settings saved")
             return {"state": self.state()}
@@ -605,6 +630,7 @@ class AuraSidecar:
         """Clear all user data including config and history. Requires restart."""
         with self._lock:
             self.recent_dictations.clear()
+            self.hotwords.close()
             success = self.settings_store.clear_all_data()
             if success:
                 self.latest_status = "所有数据已清除，请重启应用"
@@ -717,7 +743,18 @@ class AuraSidecar:
                     context += "\n历史输入：\n" + "\n".join(history)[-330:]
                 self.recording_context = (app, context)
                 if isinstance(provider, QwenTranscriber):
-                    self.recording_stream = provider.open_stream(context)
+                    words = self.service.settings.vocabulary
+                    if words:
+                        initial = self.hotwords.initial(words)
+                        trace = self._log_hotwords if self._trace_hotwords else None
+                        hotword_session = HotwordSession(self.hotwords, initial, trace)
+                        self.recording_stream = provider.open_stream(
+                            context, initial_words=initial, on_text=hotword_session.on_text
+                        )
+                        if trace:
+                            trace("开场 · 注入热词", initial)
+                    else:
+                        self.recording_stream = provider.open_stream(context)
                     self.recorder.audio_callback = self.recording_stream.feed
                 self.recorder.start()
             except Exception:
@@ -727,6 +764,13 @@ class AuraSidecar:
                 self.recorder = None
                 raise
             return {"state": self.state(), "recording_id": self.recorder.id}
+
+    def _refresh_hotwords(self) -> None:
+        settings = self.service.settings
+        self.hotwords.refresh(settings.vocabulary, self.service.history.entries if settings.save_history else None)
+
+    def _log_hotwords(self, label: str, words: tuple[str, ...]) -> None:
+        self.logs.info("hotwords", label, "、".join(words) or "（无热词）")
 
     def preview_recording(self, payload: JsonDict) -> JsonDict:
         if not self._preview_lock.acquire(blocking=False):
@@ -820,8 +864,14 @@ class AuraSidecar:
                 return
             if dictation:
                 self._update_job(job_id, transcript=transcript, phase="compiling")
-                output = (self.service.translate_dictation(transcript, language, context) if language
-                          else self.service.compose_dictation(transcript, selected, context))
+                candidates = self.hotwords.corrections(transcript)
+                hints = {"candidates": candidates} if candidates else {}
+                output = (self.service.translate_dictation(transcript, language, context, **hints) if language
+                          else self.service.compose_dictation(transcript, selected, context, **hints))
+                ordinary = not selected and not language
+                self.hotwords.record_usage(output if ordinary else transcript, self.service.settings.vocabulary)
+                if ordinary and self.service.settings.save_history:
+                    self.hotwords.learn(transcript, output, candidates)
                 with self._lock:
                     if self.service.settings.save_history:
                         if app:

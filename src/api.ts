@@ -52,6 +52,7 @@ export type Settings = {
   voice_shortcuts?: Record<"dictate" | "translate", string>;
   rewrite_skills?: RewriteSkill[];
   vocabulary?: string[];
+  vocabulary_details?: Record<string, { description?: string; domain?: string }>;
 };
 
 export const autostart = {

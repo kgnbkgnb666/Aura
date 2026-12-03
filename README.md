@@ -11,6 +11,8 @@
 [![下载 Windows 版](https://img.shields.io/badge/下载-Windows%20x64-315f4c?style=for-the-badge)](https://github.com/kgnbkgnb666/Aura/releases/latest)
 [![MIT License](https://img.shields.io/badge/License-MIT-657069?style=for-the-badge)](LICENSE)
 
+[English](docs/i18n/en.md) · [日本語](docs/i18n/ja.md) · [贡献与目录导航](CONTRIBUTING.md)
+
 [使用场景](#-说一句就能做什么) · [快速上手](#-快速上手) · [申请密钥](#-申请两把-api-key) · [参与交流](#-qq-交流群)
 
 </div>
@@ -35,7 +37,7 @@ Aura 是 Typeless 和千问输入法语音功能的一种开源替代选择，�
 
 ### 🎙️ 听写与文字整理
 
-默认使用百炼 Qwen-Audio-3.1-ASR-Flash-Message 实时更新字幕，录音结束后由文字模型润色最终转写。文字模型也用于翻译和选区改写。个人词典支持逐行导入、导出 TXT，合规词条随每次识别作为热词发送。开启历史记录后，当前运行期间同一应用最近一小时内的短上下文可随请求发送给云端模型。
+默认使用百炼 Qwen-Audio-3.1-ASR-Flash-Message 实时更新字幕，录音结束后由文字模型润色最终转写。文字模型也用于翻译和选区改写。个人词典支持逐行导入、导出 TXT，也可以在 Aura 里为词条补充说明和领域。录音开始按近期使用频率选词，转录过程中在本地按中英文发音匹配词条，动态提示语音识别服务。录音结束后，文字模型在同一次润色中结合全文判断是否采纳近音候选。开启历史记录后，普通听写中可对齐的已采纳纠正会记作本地发音别名。开启历史记录后，当前运行期间同一应用最近一小时内的短上下文可随请求发送给云端模型。
 
 ## 🚀 快速上手
 
@@ -60,7 +62,7 @@ Aura 是 Typeless 和千问输入法语音功能的一种开源替代选择，�
 
 欢迎来分享听写技巧、自定义 Skill 和使用反馈。遇到可复现的问题，也可以提交到 [GitHub Issues](https://github.com/kgnbkgnb666/Aura/issues)。
 
-<img src="qq技术交流群.jpg" alt="Aura QQ 交流群二维码" width="280" />
+<img src="docs/assets/qq-community.jpg" alt="Aura QQ 交流群二维码" width="280" />
 
 ## License
 

@@ -9,6 +9,18 @@
 3. 一个 Pull Request 尽量只解决一个问题，并保持提交内容可审查。
 4. 不要提交 API Key、历史数据库、录音、模型、构建产物或个人配置。
 
+## 目录导航
+
+| 目录 | 用途 |
+| --- | --- |
+| `src/` | React 设置页和听写浮窗 |
+| `src-tauri/` | Windows 窗口、快捷键、输入目标与更新 |
+| `aura/` | Python 服务、录音、热词、ASR 和 LLM |
+| `tests/` | Python 回归测试 |
+| `modes/`、`prompt_templates/` | 内置模式与提示词模板 |
+| `requirements/`、`packaging/`、`scripts/` | 测试和构建依赖、打包配置与发布脚本 |
+| `docs/` | 多语言说明、图片与设计档案 |
+
 ## 本地开发
 
 ```powershell
@@ -22,7 +34,7 @@ npm run tauri:dev
 只运行测试可安装更轻量的依赖：
 
 ```powershell
-python -m pip install -r requirements-test.txt
+python -m pip install -r requirements/test.txt
 python -m pytest -q
 npm run build
 cargo check --locked --manifest-path src-tauri\Cargo.toml

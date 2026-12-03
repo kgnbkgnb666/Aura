@@ -4,3 +4,6 @@ requests>=2.31
 websocket-client>=1.8
 PyYAML>=6.0
 soxr>=1.0,<2
+pypinyin>=0.55,<0.56
+cmudict>=1.1,<2
+rapidfuzz>=3.14,<4

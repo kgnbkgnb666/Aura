@@ -79,3 +79,14 @@ codex提示词.txt
 # 项目排除路径
 /github上传命令.md
 /默认业务空间-apiKey-语音识别.csv
+
+# Local credentials, recordings and test output
+*.key
+*.pfx
+*.p12
+*.pem
+*.sqlite-wal
+*.sqlite-shm
+/logs/
+/test-fixtures-temp/
+/private-local/

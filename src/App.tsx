@@ -336,6 +336,15 @@ export default function App() {
   }
   const dictionaryFile = useRef<HTMLInputElement>(null);
   const [word, setWord] = useState("");
+  const [wordDescription, setWordDescription] = useState("");
+  const [wordDomain, setWordDomain] = useState("");
+  const [editingWord, setEditingWord] = useState("");
+  const resetWord = () => {
+    setWord("");
+    setWordDescription("");
+    setWordDomain("");
+    setEditingWord("");
+  };
   const [refreshId, setRefreshId] = useState(0);
   const generation = useRef(0);
   const saving = useRef(false);
@@ -504,6 +513,10 @@ export default function App() {
   const speech = async (values: Partial<Settings>) =>
     setState((await api.saveSpeech(values)).state);
   const words = s?.vocabulary || [];
+  const wordDetails = s?.vocabulary_details || {};
+  const validWord = !!word.trim() &&
+    (word.trim() === editingWord || !words.includes(word.trim())) &&
+    (!!editingWord || words.length < 200);
   const description = {
     general: "generalHint",
     history: "historyHint",
@@ -752,35 +765,43 @@ export default function App() {
                   }} />
                 </div>
                 <form
-                  className="pref-add"
+                  className="dictionary-form"
                   onSubmit={(e) => {
                     e.preventDefault();
                     const v = word.trim();
-                    if (!v || words.includes(v)) return;
+                    if (!validWord) return;
                     void run(async () => {
-                      await general({ vocabulary: [...words, v] });
-                      setWord("");
+                      const details = { ...wordDetails };
+                      if (editingWord) delete details[editingWord];
+                      if (wordDescription.trim() || wordDomain.trim()) {
+                        details[v] = { description: wordDescription.trim(), domain: wordDomain.trim() };
+                      }
+                      const vocabulary = editingWord
+                        ? words.map(item => item === editingWord ? v : item)
+                        : [...words, v];
+                      await general({
+                        vocabulary,
+                        vocabulary_details: details,
+                      });
+                      resetWord();
                     });
                   }}
                 >
-                  <input
-                    aria-label={w("word")}
-                    placeholder={w("word")}
-                    value={word}
-                    maxLength={80}
-                    onChange={(e) => setWord(e.target.value)}
-                  />
-                  <button
-                    className="primary"
-                    disabled={
-                      !word.trim() ||
-                      words.includes(word.trim()) ||
-                      words.length >= 200
-                    }
-                  >
-                    <Plus size={15} />
-                    {t("common.add")}
-                  </button>
+                  <div className="pref-add">
+                    <input aria-label={w("word")} placeholder={w("word")}
+                      value={word} maxLength={80} onChange={(e) => setWord(e.target.value)} />
+                    {editingWord && <button type="button" onClick={resetWord}>{t("common.cancel")}</button>}
+                    <button className="primary" disabled={!validWord}>
+                      {!editingWord && <Plus size={15} />}
+                      {t(editingWord ? "common.save" : "common.add")}
+                    </button>
+                  </div>
+                  <div className="pref-add dictionary-details">
+                    <input aria-label={localText("词条说明（可选）")} placeholder={localText("词条说明（可选）")}
+                      value={wordDescription} maxLength={160} onChange={(e) => setWordDescription(e.target.value)} />
+                    <input aria-label={localText("相关领域（可选）")} placeholder={localText("相关领域（可选）")}
+                      value={wordDomain} maxLength={48} onChange={(e) => setWordDomain(e.target.value)} />
+                  </div>
                 </form>
                 <div className="pref-list dictionary-list">
                   {words.length === 0 ? (
@@ -790,13 +811,22 @@ export default function App() {
                     </div>
                   ) : (
                     words.map((v) => (
-                      <Row key={v} title={v}>
+                      <Row key={v} title={v} detail={wordDetails[v]?.domain}>
+                        <button type="button" aria-label={localText("编辑词条") + " " + v}
+                          onClick={() => {
+                            setEditingWord(v);
+                            setWord(v);
+                            setWordDescription(wordDetails[v]?.description ?? "");
+                            setWordDomain(wordDetails[v]?.domain ?? "");
+                          }}>
+                          <Pencil size={14} />
+                        </button>
                         <button
                           aria-label={t("common.delete") + " " + v}
                           onClick={() =>
                             void run(() =>
-                              general({
-                                vocabulary: words.filter((x) => x !== v),
+                              general({ vocabulary: words.filter((x) => x !== v) }).then(() => {
+                                if (editingWord === v) resetWord();
                               }),
                             )
                           }

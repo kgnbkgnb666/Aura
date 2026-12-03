@@ -231,13 +231,18 @@ def test_voice_edit_recovers_final_text_across_restart(tmp_path, monkeypatch):
 
 def test_settings_dictionary_persists_without_reaching_text_model(tmp_path, monkeypatch):
     app = local_app(tmp_path)
-    app.save_general_settings({"vocabulary": [" WebView2 ", "WebView2"]})
+    app.save_general_settings({
+        "vocabulary": [" WebView2 ", "WebView2"],
+        "vocabulary_details": {"WebView2": {"description": "Windows browser control", "domain": "Desktop"}},
+    })
     restored = local_app(tmp_path)
     assert restored.state()["settings"]["vocabulary"] == ["WebView2"]
+    assert restored.state()["settings"]["vocabulary_details"]["WebView2"]["domain"] == "Desktop"
     llm = restored.service.compiler.llm
     monkeypatch.setattr(llm, "name", "test")
     def chat(messages):
-        assert all("WebView2" not in message["content"] for message in messages)
+        assert all("WebView2" not in message["content"] and "Windows browser control" not in message["content"]
+                   for message in messages)
         assert "历史输入" in messages[0]["content"]
         assert "25%" in messages[0]["content"]
         content = json.loads(messages[1]["content"])
@@ -763,3 +768,27 @@ def test_general_theme_and_language_settings_are_saved(tmp_path):
 
     assert payload["state"]["settings"]["ui_theme"] == "night"
     assert payload["state"]["settings"]["ui_language"] == "ja"
+
+
+def test_dictation_submits_raw_transcript_and_hints_in_one_chat(tmp_path, monkeypatch):
+    app = local_app(tmp_path)
+    app.save_general_settings({"vocabulary": ["日志", "数据库"]})
+    app.hotwords._worker.submit(lambda: None).result(timeout=3)
+    raw = "请把日制发给我"
+    monkeypatch.setattr(app.service, "transcribe", lambda *a, **k: raw)
+    client = app.service.compiler.llm
+    monkeypatch.setattr(client, "name", "test")
+    calls = []
+    def chat(messages):
+        calls.append(json.loads(messages[1]["content"]))
+        return "请把日志发给我。"
+    monkeypatch.setattr(client, "chat", chat)
+    wav = tmp_path / "sample.wav"
+    job = app._create_job(RecordingResult(wav, 1, 100, 100))
+    app._process_recording_job(job["id"], wav, True, context="应用：编辑器")
+    assert calls == [{"背景":"应用：编辑器", "当前输入":raw, "发音纠错候选":[
+        {"start":2, "end":4, "source":"日制", "term":"日志", "score":1.0}]}]
+    result = app.job_status(job["id"])["job"]
+    assert (result["transcript"],result["compiled"]) == (raw,"请把日志发给我。")
+    app.hotwords._worker.submit(lambda: None).result(timeout=3)
+    app.hotwords.close()

@@ -29,7 +29,7 @@ if ($LASTEXITCODE -ne 0 -or $bootstrapVersion.Trim() -ne "3.12") {
     throw "Release builds require Python 3.12; '$bootstrapPython' reports $bootstrapVersion."
 }
 
-$releaseEnv = Join-Path $root ".venv-release"
+$releaseEnv = Join-Path $root "build/release-venv"
 $python = Join-Path $releaseEnv "Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $python)) {
     Write-Host "Creating isolated Python 3.12 release environment at $releaseEnv"
@@ -39,7 +39,7 @@ if (-not (Test-Path -LiteralPath $python)) {
     }
 }
 
-$lockFile = Join-Path $root "requirements-release.lock"
+$lockFile = Join-Path $root "requirements/release.lock"
 if (-not (Test-Path -LiteralPath $lockFile)) {
     throw "Missing release dependency lock: $lockFile"
 }
@@ -58,7 +58,7 @@ try {
         --clean `
         --distpath "src-tauri/binaries" `
         --workpath "build/pyinstaller" `
-        "aura-sidecar.spec"
+        "packaging/aura-sidecar.spec"
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller failed with exit code $LASTEXITCODE"
     }

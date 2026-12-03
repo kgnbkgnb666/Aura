@@ -1,4 +1,7 @@
 const translations: Record<string, string[]> = {
+  "词条说明（可选）": ["詞條說明（選填）", "Description (optional)", "説明（任意）"],
+  "相关领域（可选）": ["相關領域（選填）", "Domain (optional)", "分野（任意）"],
+  "编辑词条": ["編輯詞條", "Edit word", "単語を編集"],
   "显示密钥": ["顯示金鑰", "Show API key", "API キーを表示"],
   "隐藏密钥": ["隱藏金鑰", "Hide API key", "API キーを隠す"],
   "导出": ["匯出", "Export", "エクスポート"],

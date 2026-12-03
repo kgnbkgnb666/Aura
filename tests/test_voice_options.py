@@ -110,6 +110,7 @@ def test_qwen_intermediates_replace_previous_text_and_never_enter_final():
     stream = object.__new__(QwenStream)
     stream.segments = {}
     stream.final_ids = set()
+    stream._on_text = None
 
     def sentence(index, text, final=None):
         result = {"sentence_id": index, "text": text, "end_time": 10}

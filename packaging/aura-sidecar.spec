@@ -1,13 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for Aura's cloud-only sidecar."""
 
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files
+
+root = Path(SPECPATH).parent
 block_cipher = None
 
 a = Analysis(
-    ['aura/sidecar_entry.py'],
-    pathex=[],
+    [str(root / 'aura/sidecar_entry.py')],
+    pathex=[str(root)],
     binaries=[],
-    datas=[("aura/assets/asr-test.wav", "aura/assets")],
+    datas=[(str(root / "aura/assets/asr-test.wav"), "aura/assets")]
+          + collect_data_files("pypinyin", includes=["**/*.json"])
+          + collect_data_files("cmudict", includes=["data/cmudict.dict", "data/LICENSE"]),
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

@@ -506,6 +506,8 @@ select {
 .provider-select .deepseek-logo { border-radius: 0; object-fit: contain; }
 
 .dictionary-list .pref-row { padding-inline-start: 10px; }
+.dictionary-details { margin-top: 8px; }
+.dictionary-details input { min-width: 0; }
 
 [data-transient="true"] {
   animation: preferences-feedback-fade 600ms ease-in-out 3.4s both;
