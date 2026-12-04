@@ -33,6 +33,7 @@ import {
   Github,
   RefreshCw,
   Keyboard,
+  CircleHelp,
   Mic,
   Monitor,
   Pencil,
@@ -57,6 +58,7 @@ import {
 } from "./api";
 import { setUiLanguage, UI_LANGUAGES, type UiLanguage } from "./i18n";
 import "./preferences.css";
+import { ShortcutTutorial } from "./ShortcutTutorial";
 import deepseekLogo from "./assets/deepseek-logo.svg";
 
 const labels = {
@@ -274,6 +276,7 @@ export default function App() {
   const [page, setPage] = useState<Page>("general");
   const [state, setState] = useState<AppState>();
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [version, setVersion] = useState("");
   const [autoLaunchEnabled, setAutoLaunchEnabled] = useState<boolean | null>(null);
   const [updateCheck, setUpdateCheck] = useState<{
@@ -336,19 +339,18 @@ export default function App() {
   }
   const dictionaryFile = useRef<HTMLInputElement>(null);
   const [word, setWord] = useState("");
-  const [wordDescription, setWordDescription] = useState("");
-  const [wordDomain, setWordDomain] = useState("");
   const [editingWord, setEditingWord] = useState("");
   const resetWord = () => {
     setWord("");
-    setWordDescription("");
-    setWordDomain("");
     setEditingWord("");
   };
   const [refreshId, setRefreshId] = useState(0);
   const generation = useRef(0);
   const saving = useRef(false);
   const s = state?.settings;
+  useEffect(() => {
+    if (s?.shortcut_tutorial_seen === false) setTutorialOpen(true);
+  }, [s?.shortcut_tutorial_seen]);
   const lang =
     ({ "zh-CN": 0, "zh-TW": 1, en: 2, ja: 3 } as Record<string, number>)[
       s?.ui_language || i18n.language
@@ -513,7 +515,6 @@ export default function App() {
   const speech = async (values: Partial<Settings>) =>
     setState((await api.saveSpeech(values)).state);
   const words = s?.vocabulary || [];
-  const wordDetails = s?.vocabulary_details || {};
   const validWord = !!word.trim() &&
     (word.trim() === editingWord || !words.includes(word.trim())) &&
     (!!editingWord || words.length < 200);
@@ -526,6 +527,17 @@ export default function App() {
   } as const;
   return (
     <main className="preferences" data-dark={s?.ui_theme === "night"}>
+      {tutorialOpen && (
+        <ShortcutTutorial
+          keys={s?.voice_shortcuts ?? defaultKeys}
+          onDismiss={() => {
+            setTutorialOpen(false);
+            if (s?.shortcut_tutorial_seen === false) {
+              void api.saveGeneral({ shortcut_tutorial_seen: true }).catch((e) => setError(message(e)));
+            }
+          }}
+        />
+      )}
       <aside className="pref-sidebar">
         <div className="pref-brand">
           <span>
@@ -560,6 +572,14 @@ export default function App() {
             onClick={() => void openUrl("https://github.com/kgnbkgnb666/Aura").catch((e) => setError(message(e)))}
           >
             <Github size={14} />
+          </button>
+          <button
+            className="pref-tool"
+            aria-label={localText("使用教程")}
+            title={localText("使用教程")}
+            onClick={() => setTutorialOpen(true)}
+          >
+            <CircleHelp size={14} />
           </button>
           <button
             className="pref-update" data-available={!!updateCheck?.update}
@@ -771,18 +791,10 @@ export default function App() {
                     const v = word.trim();
                     if (!validWord) return;
                     void run(async () => {
-                      const details = { ...wordDetails };
-                      if (editingWord) delete details[editingWord];
-                      if (wordDescription.trim() || wordDomain.trim()) {
-                        details[v] = { description: wordDescription.trim(), domain: wordDomain.trim() };
-                      }
                       const vocabulary = editingWord
                         ? words.map(item => item === editingWord ? v : item)
                         : [...words, v];
-                      await general({
-                        vocabulary,
-                        vocabulary_details: details,
-                      });
+                      await general({ vocabulary });
                       resetWord();
                     });
                   }}
@@ -796,12 +808,6 @@ export default function App() {
                       {t(editingWord ? "common.save" : "common.add")}
                     </button>
                   </div>
-                  <div className="pref-add dictionary-details">
-                    <input aria-label={localText("词条说明（可选）")} placeholder={localText("词条说明（可选）")}
-                      value={wordDescription} maxLength={160} onChange={(e) => setWordDescription(e.target.value)} />
-                    <input aria-label={localText("相关领域（可选）")} placeholder={localText("相关领域（可选）")}
-                      value={wordDomain} maxLength={48} onChange={(e) => setWordDomain(e.target.value)} />
-                  </div>
                 </form>
                 <div className="pref-list dictionary-list">
                   {words.length === 0 ? (
@@ -811,13 +817,11 @@ export default function App() {
                     </div>
                   ) : (
                     words.map((v) => (
-                      <Row key={v} title={v} detail={wordDetails[v]?.domain}>
+                      <Row key={v} title={v}>
                         <button type="button" aria-label={localText("编辑词条") + " " + v}
                           onClick={() => {
                             setEditingWord(v);
                             setWord(v);
-                            setWordDescription(wordDetails[v]?.description ?? "");
-                            setWordDomain(wordDetails[v]?.domain ?? "");
                           }}>
                           <Pencil size={14} />
                         </button>

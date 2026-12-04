@@ -233,11 +233,14 @@ def test_settings_dictionary_persists_without_reaching_text_model(tmp_path, monk
     app = local_app(tmp_path)
     app.save_general_settings({
         "vocabulary": [" WebView2 ", "WebView2"],
-        "vocabulary_details": {"WebView2": {"description": "Windows browser control", "domain": "Desktop"}},
     })
+    config = app.settings_store.path
+    legacy = json.loads(config.read_text(encoding="utf-8"))
+    legacy["vocabulary_details"] = {"WebView2": {"description": "Windows browser control", "domain": "Desktop"}}
+    config.write_text(json.dumps(legacy), encoding="utf-8")
     restored = local_app(tmp_path)
     assert restored.state()["settings"]["vocabulary"] == ["WebView2"]
-    assert restored.state()["settings"]["vocabulary_details"]["WebView2"]["domain"] == "Desktop"
+    assert "vocabulary_details" not in restored.state()["settings"]
     llm = restored.service.compiler.llm
     monkeypatch.setattr(llm, "name", "test")
     def chat(messages):
@@ -792,3 +795,23 @@ def test_dictation_submits_raw_transcript_and_hints_in_one_chat(tmp_path, monkey
     assert (result["transcript"],result["compiled"]) == (raw,"请把日志发给我。")
     app.hotwords._worker.submit(lambda: None).result(timeout=3)
     app.hotwords.close()
+
+def test_shortcut_tutorial_first_install_and_dismissal(tmp_path):
+    app = local_app(tmp_path)
+    assert app.state()["settings"]["shortcut_tutorial_seen"] is False
+    assert local_app(tmp_path).state()["settings"]["shortcut_tutorial_seen"] is False
+    assert app.save_general_settings({"shortcut_tutorial_seen": True})["state"]["settings"]["shortcut_tutorial_seen"]
+    assert local_app(tmp_path).state()["settings"]["shortcut_tutorial_seen"] is True
+
+
+def test_rewrite_skill_requires_selection(tmp_path, monkeypatch):
+    app = local_app(tmp_path)
+    client = app.service.compiler.llm
+    monkeypatch.setattr(client, "name", "test")
+    monkeypatch.setattr(client, "chat", lambda messages: messages[0]["content"])
+    skill = {"name": "我的编辑技能", "instructions": "测试专用指令"}
+    monkeypatch.setattr(app.service, "rewrite_skill", lambda _spoken: skill)
+
+    assert "测试专用指令" not in app.service.compose_dictation("使用我的编辑技能")
+    assert "测试专用指令" not in app.service.compose_dictation("使用我的编辑技能", " \n ")
+    assert "测试专用指令" in app.service.compose_dictation("使用我的编辑技能", "已选中的内容")

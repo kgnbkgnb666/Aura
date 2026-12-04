@@ -531,27 +531,12 @@ class AuraSidecar:
                     not isinstance(word, str) or not word.strip() or len(word) > 80 for word in words
                 ):
                     raise ValueError("词典最多 200 项，每项 1–80 个字符")
-            if "vocabulary_details" in payload:
-                details = payload["vocabulary_details"]
-                if not isinstance(details, dict) or len(details) > 200 or any(
-                    not isinstance(v, dict) or any(
-                        k not in {"description", "domain"} or not isinstance(s, str)
-                        or len(s) > (160 if k == "description" else 48)
-                        for k, s in v.items()
-                    ) for v in details.values()
-                ):
-                    raise ValueError("无效的词典描述或领域")
-            else:
-                details = settings.vocabulary_details
             if "vocabulary" in payload:
                 settings.vocabulary = list(dict.fromkeys(word.strip() for word in words))
-            if "vocabulary" in payload or "vocabulary_details" in payload:
-                settings.vocabulary_details = {
-                    word: {k: text.strip() for k, text in details[word].items() if text.strip()}
-                    for word in settings.vocabulary if details.get(word)
-                }
             settings.hotkey = str(payload.get("hotkey") or settings.hotkey)
             settings.push_to_talk_key = str(payload.get("push_to_talk_key") or settings.push_to_talk_key)
+            if payload.get("shortcut_tutorial_seen") is True:
+                settings.shortcut_tutorial_seen = True
             settings.auto_copy = bool(payload.get("auto_copy", settings.auto_copy))
             settings.save_history = bool(payload.get("save_history", settings.save_history))
             if not settings.save_history:
@@ -562,7 +547,7 @@ class AuraSidecar:
             language = str(payload.get("ui_language") or settings.ui_language)
             settings.ui_language = language if language in {"zh-CN", "zh-TW", "en", "ja"} else "zh-CN"
             self.settings_store.save(settings)
-            if "vocabulary" in payload or "vocabulary_details" in payload:
+            if "vocabulary" in payload:
                 self._refresh_hotwords()
             self.latest_status = "设置已保存"
             self.logs.info("settings", "General settings saved")

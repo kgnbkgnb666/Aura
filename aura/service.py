@@ -333,6 +333,7 @@ class AuraService:
         return None
 
     def compose_dictation(self, spoken: str, selected: str = "", context: str = "", *, candidates=()) -> str:
+        selected = selected if selected.strip() else ""
         client = self.compiler.llm
         if client.name == "rule_based":
             if selected:

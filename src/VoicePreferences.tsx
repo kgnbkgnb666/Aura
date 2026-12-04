@@ -20,7 +20,7 @@ export const defaultKeys = {
 };
 type Action = keyof typeof defaultKeys;
 type Save = (value: Partial<Settings>) => void;
-const keyLabel = (k: string) =>
+export const keyLabel = (k: string) =>
   k.replace(/Right/g, "Right ").replace(/\+/g, " + ");
 
 const capturedKey = (event: KeyboardEvent) => {

@@ -133,6 +133,7 @@ select {
   font-variant-numeric: tabular-nums;
 }
 .preferences .pref-github,
+.preferences .pref-tool,
 .preferences .pref-update {
   margin-left: auto;
   display: inline-flex;
@@ -145,7 +146,9 @@ select {
   background: transparent;
   border-color: transparent;
 }
-.preferences .pref-update { margin-left: 0; }
+.preferences .pref-update,
+.preferences .pref-tool { margin-left: 0; flex-shrink: 0; }
+.preferences .pref-github { flex-shrink: 0; }
 .pref-update-result {
   display: grid;
   gap: 5px;
@@ -506,8 +509,6 @@ select {
 .provider-select .deepseek-logo { border-radius: 0; object-fit: contain; }
 
 .dictionary-list .pref-row { padding-inline-start: 10px; }
-.dictionary-details { margin-top: 8px; }
-.dictionary-details input { min-width: 0; }
 
 [data-transient="true"] {
   animation: preferences-feedback-fade 600ms ease-in-out 3.4s both;
@@ -518,4 +519,96 @@ select {
 }
 @media (prefers-reduced-motion: reduce) {
   [data-transient="true"] { animation: none; }
+}
+
+.shortcut-tutorial {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 24px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 18px 56px #0003;
+}
+.shortcut-tutorial::backdrop { background: #0c171266; }
+
+.shortcut-tutorial header, .shortcut-tutorial footer, .tutorial-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shortcut-tutorial header { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.shortcut-tutorial header span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.shortcut-tutorial h2 { margin: 0; font-size: 18px; }
+.shortcut-tutorial h3 { margin: 14px 0 4px; font-size: 21px; }
+.shortcut-tutorial p { min-height: 3em; margin: 0 0 10px; color: var(--muted); }
+.tutorial-viewport { overflow: hidden; touch-action: pan-y; user-select: none; }
+.tutorial-track { display: flex; transition: transform 280ms ease; }
+.tutorial-page { flex: 0 0 100%; min-width: 0; }
+.tutorial-demo {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.tutorial-field {
+  display: grid;
+  align-items: center;
+  min-height: 46px;
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tutorial-field > span, .tutorial-press > span { grid-area: 1 / 1; }
+.tutorial-field mark { background: var(--choice); color: var(--ink); }
+.tutorial-field i { display: inline-block; height: 1em; border-left: 2px solid var(--accent); }
+.tutorial-voice {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 12px;
+  color: #fff;
+  background: #202824;
+  border-radius: 20px;
+}
+.tutorial-keys { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.tutorial-keys kbd {
+  padding: 2px 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.tutorial-press { display: grid; color: var(--muted); font-size: 12px; }
+.tutorial-before, .tutorial-voice, .tutorial-press > span:first-child { opacity: 0; }
+.tutorial-demo[data-playing="true"] .tutorial-before { animation: tutorial-before 5.2s both; }
+.tutorial-demo[data-playing="true"] .tutorial-result { animation: tutorial-result 5.2s both; }
+.tutorial-demo[data-playing="true"] .tutorial-voice { animation: tutorial-voice 5.2s both; }
+.tutorial-demo[data-playing="true"] .tutorial-voice svg { animation: tutorial-wave 460ms ease-in-out 7 alternate; }
+.tutorial-demo[data-playing="true"] kbd { animation: tutorial-key 5.2s both; }
+.tutorial-demo[data-playing="true"] .tutorial-press > span:first-child { animation: tutorial-start 5.2s both; }
+.tutorial-demo[data-playing="true"] .tutorial-press > span:last-child { animation: tutorial-stop 5.2s both; }
+@keyframes tutorial-before { 0%, 60% { opacity: 1; } 65%, 100% { opacity: 0; } }
+@keyframes tutorial-result { 0%, 65% { opacity: 0; } 74%, 100% { opacity: 1; } }
+@keyframes tutorial-voice { 0%, 13%, 68%, 100% { opacity: 0; } 20%, 61% { opacity: 1; } }
+@keyframes tutorial-wave { from { transform: scaleY(.65); } to { transform: scaleY(1.1); } }
+@keyframes tutorial-key { 0%, 10%, 21%, 56%, 68%, 100% { transform: none; } 15%, 62% { transform: translateY(2px) scale(.95); background: var(--choice); } }
+@keyframes tutorial-start { 0%, 9%, 28%, 100% { opacity: 0; } 12%, 23% { opacity: 1; } }
+@keyframes tutorial-stop { 0%, 55% { opacity: 0; } 60%, 100% { opacity: 1; } }
+.tutorial-controls { margin-top: 10px; }
+.tutorial-dots { display: flex; gap: 3px; }
+.shortcut-tutorial .tutorial-dots button { position: relative; padding: 0; width: 24px; height: 24px; border: 0; }
+.tutorial-dots button::after { content: ""; width: 7px; height: 7px; border-radius: 10px; background: var(--muted); opacity: .55; }
+.tutorial-dots button[aria-current]::after { width: 14px; background: var(--accent); opacity: 1; }
+.shortcut-tutorial footer { justify-content: flex-end; margin-top: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-track { transition: none; }
+  .shortcut-tutorial .tutorial-demo[data-playing="true"] * { animation: none; }
 }

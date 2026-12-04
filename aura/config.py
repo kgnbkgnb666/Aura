@@ -132,6 +132,7 @@ class SettingsStore:
         else:
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
+                data.setdefault("shortcut_tutorial_seen", True)
             except (OSError, json.JSONDecodeError) as exc:
                 raise RuntimeError(f"Invalid local configuration file: {self.path}") from exc
 
@@ -182,14 +183,6 @@ class SettingsStore:
         elif settings.model_cache_dir is None or settings.model_cache_dir.name == "huggingface":
             settings.model_cache_dir = self.root_dir / "models"
         settings.stt_provider = "qwen-message"
-        details = settings.vocabulary_details
-        settings.vocabulary_details = {
-            term: {key: value.strip()[:limit]
-                   for key, limit in (("description", 160), ("domain", 48))
-                   if isinstance(value := entry.get(key), str) and value.strip()}
-            for term, entry in details.items()
-            if term in settings.vocabulary and isinstance(entry, dict)
-        } if isinstance(details, dict) else {}
         if settings.ui_theme not in SUPPORTED_UI_THEMES:
             settings.ui_theme = "morning"
         if settings.ui_language not in SUPPORTED_UI_LANGUAGES:

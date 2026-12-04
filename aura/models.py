@@ -76,8 +76,8 @@ class Settings:
     translation_language: str = "en"
     voice_shortcuts: dict = field(default_factory=lambda: dict(DEFAULT_KEYS))
     rewrite_skills: list = field(default_factory=default_skills)
+    shortcut_tutorial_seen: bool = False
     vocabulary: list[str] = field(default_factory=list)
-    vocabulary_details: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

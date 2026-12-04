@@ -49,10 +49,10 @@ export type Settings = {
   skill_scan_dir: string;
   preview_mode?: "bar" | "input";
   translation_language?: string;
+  shortcut_tutorial_seen?: boolean;
   voice_shortcuts?: Record<"dictate" | "translate", string>;
   rewrite_skills?: RewriteSkill[];
   vocabulary?: string[];
-  vocabulary_details?: Record<string, { description?: string; domain?: string }>;
 };
 
 export const autostart = {
